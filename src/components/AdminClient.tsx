@@ -1511,6 +1511,8 @@ export function AdminClient({
                         const detailEntries: Array<[string, string]> = [];
                         if (det.color) detailEntries.push(["Colour", String(det.color)]);
                         if (det.placement) detailEntries.push(["Placement", String(det.placement)]);
+                        if (det.logoText) detailEntries.push(["Logo Text", String(det.logoText)]);
+                        if (det.logoPosition) detailEntries.push(["Logo Position", String(det.logoPosition)]);
                         if (det.sizeMix) detailEntries.push(["Size Mix", String(det.sizeMix)]);
                         if (sizeObj) {
                           const s = Object.entries(sizeObj)

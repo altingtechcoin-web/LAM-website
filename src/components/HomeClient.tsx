@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { Product, SitePayload } from "@/lib/types";
 import { GarmentVisual } from "./GarmentVisual";
 import { Modal } from "./Modal";
@@ -26,6 +26,19 @@ interface QuoteBagItem {
   quantity: number;
   unitEstimate: number;
 }
+
+type PlacementPreset = "left-chest" | "right-chest" | "center-chest" | "full-back" | "sleeve" | "custom";
+
+const PLACEMENT_PRESETS: Record<
+  Exclude<PlacementPreset, "custom">,
+  { label: string; x: number; y: number; size: number }
+> = {
+  "left-chest": { label: "Left Side Chest", x: 38, y: 36, size: 54 },
+  "right-chest": { label: "Wearer's Left / Right", x: 62, y: 36, size: 54 },
+  "center-chest": { label: "Center Chest", x: 50, y: 42, size: 96 },
+  "full-back": { label: "Full Back", x: 50, y: 44, size: 112 },
+  sleeve: { label: "Sleeve", x: 19, y: 41, size: 38 },
+};
 
 function getTierMultiplier(qty: number): number {
   if (qty >= 100) return 0.85;
@@ -73,7 +86,24 @@ export function HomeClient({ initialData }: HomeClientProps) {
   const [studioProductId, setStudioProductId] = useState<string>(products[0]?.id || "");
   const [studioColor, setStudioColor] = useState<string>(products[0]?.colors[0] || "#EFECE4");
   const [studioMethodId, setStudioMethodId] = useState<string>(printMethods[0]?.id || "dtf");
-  const [placement, setPlacement] = useState<"left-chest" | "center-chest" | "full-back" | "sleeve">("left-chest");
+  const [placement, setPlacement] = useState<PlacementPreset>("left-chest");
+  const [logoX, setLogoX] = useState<number>(PLACEMENT_PRESETS["left-chest"].x);
+  const [logoY, setLogoY] = useState<number>(PLACEMENT_PRESETS["left-chest"].y);
+  const [logoSize, setLogoSize] = useState<number>(PLACEMENT_PRESETS["left-chest"].size);
+  const [logoText, setLogoText] = useState<string>("Your Logo");
+  const [logoTone, setLogoTone] = useState<"light" | "dark" | "transparent">("light");
+  const [editingLogoInline, setEditingLogoInline] = useState<boolean>(false);
+  const [isDraggingLogo, setIsDraggingLogo] = useState<boolean>(false);
+  const garmentWrapRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{
+    active: boolean;
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startLogoX: number;
+    startLogoY: number;
+    moved: boolean;
+  } | null>(null);
   const [sizeQty, setSizeQty] = useState<Record<string, number>>({ S: 3, M: 5, L: 4, XL: 2, "2XL": 1 });
   const [artworkPreviewUrl, setArtworkPreviewUrl] = useState<string>("");
   const [artworkCloudUrl, setArtworkCloudUrl] = useState<string>("");
@@ -192,6 +222,70 @@ export function HomeClient({ initialData }: HomeClientProps) {
     return colors.find((c) => c.hex.toLowerCase() === hex.toLowerCase())?.name || hex;
   }
 
+  function applyPlacementPreset(next: Exclude<PlacementPreset, "custom">) {
+    setPlacement(next);
+    setLogoX(PLACEMENT_PRESETS[next].x);
+    setLogoY(PLACEMENT_PRESETS[next].y);
+    setLogoSize(PLACEMENT_PRESETS[next].size);
+  }
+
+  function handleLogoPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (editingLogoInline) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStateRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startLogoX: logoX,
+      startLogoY: logoY,
+      moved: false,
+    };
+    setIsDraggingLogo(true);
+  }
+
+  function handleLogoPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const drag = dragStateRef.current;
+    const wrap = garmentWrapRef.current;
+    if (!drag || !drag.active || !wrap) return;
+    const dx = e.clientX - drag.startClientX;
+    const dy = e.clientY - drag.startClientY;
+    if (Math.hypot(dx, dy) > 4) {
+      drag.moved = true;
+    }
+    if (!drag.moved) return;
+    const rect = wrap.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const nextX = Math.round(Math.min(84, Math.max(16, drag.startLogoX + (dx / rect.width) * 100)));
+    const nextY = Math.round(Math.min(82, Math.max(16, drag.startLogoY + (dy / rect.height) * 100)));
+    setLogoX(nextX);
+    setLogoY(nextY);
+    setPlacement("custom");
+  }
+
+  function handleLogoPointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    const drag = dragStateRef.current;
+    if (!drag) return;
+    try {
+      e.currentTarget.releasePointerCapture(drag.pointerId);
+    } catch {
+      // Ignore if pointer capture already released
+    }
+    const wasTap = !drag.moved;
+    dragStateRef.current = null;
+    setIsDraggingLogo(false);
+    if (wasTap && !(designMode === "upload" && artworkPreviewUrl)) {
+      setEditingLogoInline(true);
+    }
+  }
+
+  function getPlacementDisplay(): string {
+    if (placement === "custom") {
+      return `Custom (${logoX}%, ${logoY}%)`;
+    }
+    return PLACEMENT_PRESETS[placement].label;
+  }
+
   function selectStudioGarment(pid: string, preferredColor?: string) {
     const prod = products.find((p) => p.id === pid) || products[0];
     if (!prod) return;
@@ -304,7 +398,7 @@ export function HomeClient({ initialData }: HomeClientProps) {
       colorHex: studioColor,
       mode: "Custom Printed",
       method: `${studioMethod.name} (${designMode === "upload" ? "Client Art" : "LAM Design"})`,
-      placement: placement.replace("-", " "),
+      placement: `${getPlacementDisplay()} · ${logoX}%×${logoY}% (${logoSize}px)`,
       sizesSummary,
       quantity: totalUnits,
       unitEstimate,
@@ -498,7 +592,9 @@ export function HomeClient({ initialData }: HomeClientProps) {
           artworkUrl: artworkCloudUrl || "",
           details: {
             color: colorName,
-            placement,
+            placement: getPlacementDisplay(),
+            logoText: artworkPreviewUrl ? "(Uploaded image)" : logoText.trim() || "Your Logo",
+            logoPosition: `X:${logoX}% Y:${logoY}% · Size:${logoSize}px`,
             sizes: sizeQty,
             estimatedTotal: `${currency}${estimatedTotal}`,
             uploadNotes,
@@ -533,7 +629,7 @@ export function HomeClient({ initialData }: HomeClientProps) {
               <div className="summary-row">
                 <span>Print &amp; Placement</span>
                 <strong>
-                  {studioMethod.name} · {placement.replace("-", " ")}
+                  {studioMethod.name} · {getPlacementDisplay()}
                 </strong>
               </div>
               <div className="summary-row">
@@ -1020,38 +1116,197 @@ export function HomeClient({ initialData }: HomeClientProps) {
                   </div>
 
                   <div className="mockup-canvas">
-                    <div className="mockup-garment-wrap">
+                    <div ref={garmentWrapRef} className="mockup-garment-wrap">
                       <GarmentVisual product={studioProduct} fillHex={studioColor} />
-                      <div className={`mockup-artwork-overlay pos-${placement}`}>
+                      <div
+                        className={`mockup-artwork-overlay${isDraggingLogo ? " is-dragging" : ""}`}
+                        style={{
+                          left: `${logoX}%`,
+                          top: `${logoY}%`,
+                          width: `${logoSize}px`,
+                          height: `${logoSize}px`,
+                        }}
+                        onPointerDown={handleLogoPointerDown}
+                        onPointerMove={handleLogoPointerMove}
+                        onPointerUp={handleLogoPointerUp}
+                        onPointerCancel={handleLogoPointerUp}
+                        title="Drag anywhere on garment or click to edit logo text"
+                      >
                         {designMode === "upload" && artworkPreviewUrl ? (
                           <img src={artworkPreviewUrl} alt="Uploaded artwork preview" />
+                        ) : editingLogoInline ? (
+                          <div className={`mockup-design-tag tone-${logoTone}`}>
+                            <input
+                              type="text"
+                              autoFocus
+                              maxLength={28}
+                              className="mockup-inline-input"
+                              aria-label="Edit logo text"
+                              value={logoText}
+                              onChange={(e) => setLogoText(e.target.value)}
+                              onBlur={() => setEditingLogoInline(false)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  setEditingLogoInline(false);
+                                }
+                              }}
+                            />
+                          </div>
                         ) : (
-                          <div className="mockup-design-tag">
-                            {designMode === "design" ? "LAM Design" : "Your Logo"}
+                          <div className={`mockup-design-tag tone-${logoTone}`}>
+                            {designMode === "design" && logoText === "Your Logo"
+                              ? "LAM Design"
+                              : logoText.trim() || "Your Logo"}
                           </div>
                         )}
                       </div>
                     </div>
                   </div>
 
+                  <p style={{ fontSize: "0.8rem", color: "var(--ink-muted)", margin: "0.55rem 0 0", textAlign: "center" }}>
+                    Drag <strong>Your Logo</strong> anywhere on the garment (e.g. Left Side Chest), or click it to type
+                    your brand text.
+                  </p>
+
                   <div className="placement-pills" role="group" aria-label="Quick placement selector">
-                    {(
-                      [
-                        { id: "left-chest", label: "Left Chest" },
-                        { id: "center-chest", label: "Center Chest" },
-                        { id: "full-back", label: "Full Back" },
-                        { id: "sleeve", label: "Sleeve" },
-                      ] as const
-                    ).map((pl) => (
+                    {(Object.keys(PLACEMENT_PRESETS) as Array<Exclude<PlacementPreset, "custom">>).map((key) => (
                       <button
-                        key={pl.id}
+                        key={key}
                         type="button"
-                        className={`placement-pill${placement === pl.id ? " active" : ""}`}
-                        onClick={() => setPlacement(pl.id)}
+                        className={`placement-pill${placement === key ? " active" : ""}`}
+                        onClick={() => applyPlacementPreset(key)}
                       >
-                        {pl.label}
+                        {PLACEMENT_PRESETS[key].label}
                       </button>
                     ))}
+                  </div>
+
+                  <div className="mockup-logo-controls">
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: "0.45rem",
+                        marginBottom: "0.55rem",
+                      }}
+                    >
+                      <strong style={{ fontSize: "0.84rem", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                        Edit Your Logo &amp; Position
+                      </strong>
+                      <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+                        <label
+                          htmlFor="artwork-file-inline"
+                          className="btn btn-outline btn-sm"
+                          style={{ padding: "0.24rem 0.55rem", fontSize: "0.74rem", cursor: "pointer" }}
+                        >
+                          {artworkPreviewUrl ? "Change Image" : "Upload Logo"}
+                          <input
+                            id="artwork-file-inline"
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              setDesignMode("upload");
+                              handleArtworkUpload(e);
+                            }}
+                          />
+                        </label>
+                        {artworkPreviewUrl ? (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ padding: "0.24rem 0.5rem", fontSize: "0.74rem" }}
+                            onClick={() => {
+                              setArtworkPreviewUrl("");
+                              setArtworkCloudUrl("");
+                              setArtworkFileName("");
+                            }}
+                          >
+                            Use Text
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    {!artworkPreviewUrl ? (
+                      <div style={{ display: "flex", gap: "0.45rem", alignItems: "center", flexWrap: "wrap" }}>
+                        <input
+                          type="text"
+                          maxLength={28}
+                          aria-label="Custom logo label text"
+                          className="form-control"
+                          style={{ flex: "1 1 150px", padding: "0.42rem 0.65rem", fontSize: "0.88rem" }}
+                          value={logoText}
+                          onChange={(e) => setLogoText(e.target.value)}
+                          placeholder="Type your logo or brand name..."
+                        />
+                        <select
+                          aria-label="Logo box style"
+                          className="ecom-sort-select"
+                          style={{ padding: "0.42rem 0.55rem", fontSize: "0.8rem" }}
+                          value={logoTone}
+                          onChange={(e) => setLogoTone(e.target.value as typeof logoTone)}
+                        >
+                          <option value="light">White Box</option>
+                          <option value="dark">Black Ink</option>
+                          <option value="transparent">Clear Box</option>
+                        </select>
+                      </div>
+                    ) : null}
+
+                    <div className="mockup-sliders-grid">
+                      <div className="mockup-slider-field">
+                        <label htmlFor="logo-x-slider">
+                          <span>Left ↔ Right</span>
+                          <span>{logoX}%</span>
+                        </label>
+                        <input
+                          id="logo-x-slider"
+                          type="range"
+                          min={16}
+                          max={84}
+                          value={logoX}
+                          onChange={(e) => {
+                            setLogoX(Number(e.target.value));
+                            setPlacement("custom");
+                          }}
+                        />
+                      </div>
+                      <div className="mockup-slider-field">
+                        <label htmlFor="logo-y-slider">
+                          <span>Top ↕ Bottom</span>
+                          <span>{logoY}%</span>
+                        </label>
+                        <input
+                          id="logo-y-slider"
+                          type="range"
+                          min={16}
+                          max={82}
+                          value={logoY}
+                          onChange={(e) => {
+                            setLogoY(Number(e.target.value));
+                            setPlacement("custom");
+                          }}
+                        />
+                      </div>
+                      <div className="mockup-slider-field">
+                        <label htmlFor="logo-size-slider">
+                          <span>Size</span>
+                          <span>{logoSize}px</span>
+                        </label>
+                        <input
+                          id="logo-size-slider"
+                          type="range"
+                          min={32}
+                          max={130}
+                          value={logoSize}
+                          onChange={(e) => setLogoSize(Number(e.target.value))}
+                        />
+                      </div>
+                    </div>
                   </div>
 
                   <div style={{ marginTop: "1rem" }}>
@@ -1077,7 +1332,9 @@ export function HomeClient({ initialData }: HomeClientProps) {
                     </div>
                     <div className="summary-row">
                       <span>Placement</span>
-                      <strong>{placement.replace("-", " ")}</strong>
+                      <strong>
+                        {getPlacementDisplay()} ({logoSize}px)
+                      </strong>
                     </div>
                     <div className="summary-row">
                       <span>Total Bulk Quantity</span>
@@ -1243,12 +1500,21 @@ export function HomeClient({ initialData }: HomeClientProps) {
                       id="placement-select"
                       className="form-control"
                       value={placement}
-                      onChange={(e) => setPlacement(e.target.value as typeof placement)}
+                      onChange={(e) => {
+                        const val = e.target.value as PlacementPreset;
+                        if (val === "custom") {
+                          setPlacement("custom");
+                        } else {
+                          applyPlacementPreset(val);
+                        }
+                      }}
                     >
-                      <option value="left-chest">Left Chest (Standard Crest / Logo)</option>
+                      <option value="left-chest">Left Side Chest (38%, 36%)</option>
+                      <option value="right-chest">Wearer&apos;s Left / Right Chest (62%, 36%)</option>
                       <option value="center-chest">Center Chest (Statement Graphic)</option>
                       <option value="full-back">Full Back Print</option>
                       <option value="sleeve">Sleeve Detail</option>
+                      <option value="custom">Custom Dragged Position ({logoX}%, {logoY}%)</option>
                     </select>
                   </div>
 
