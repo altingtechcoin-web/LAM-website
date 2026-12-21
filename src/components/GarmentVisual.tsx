@@ -8,6 +8,16 @@ interface GarmentVisualProps {
   className?: string;
 }
 
+function isHexDark(hex: string): boolean {
+  const clean = hex.replace("#", "").trim();
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance < 0.45;
+}
+
 export function GarmentVisual({ product, silhouette, fillHex = "#EFECE4", className }: GarmentVisualProps) {
   if (product && product.image && product.image.trim()) {
     return (
@@ -22,9 +32,9 @@ export function GarmentVisual({ product, silhouette, fillHex = "#EFECE4", classN
   }
 
   const shape = product?.silhouette || silhouette || "tee";
-  const isDark = ["#1E1D1B", "#2A3B32", "#4D5966", "#9E4F34"].includes(fillHex.toUpperCase());
-  const stroke = isDark ? "rgba(255,255,255,0.28)" : "rgba(23,22,20,0.22)";
-  const detail = isDark ? "rgba(255,255,255,0.22)" : "rgba(23,22,20,0.16)";
+  const isDark = isHexDark(fillHex);
+  const stroke = isDark ? "rgba(255,255,255,0.34)" : "rgba(10,10,10,0.28)";
+  const detail = isDark ? "rgba(255,255,255,0.24)" : "rgba(10,10,10,0.18)";
 
   if (shape === "hoodie") {
     return (

@@ -108,15 +108,12 @@ export function AdminClient({
   }, []);
 
   useEffect(() => {
-    if (user) {
-      setSecNewEmail(user.email);
-      const allowed = TAB_DEFS.filter((t) => user.role === "owner" || (!t.ownerOnly && user.permissions.includes(t.id)));
-      if (allowed.length && !allowed.some((t) => t.id === activeTab)) {
-        setActiveTab(allowed[0].id);
-      }
-      loadOwnerExtras(user);
-    }
-  }, [user, activeTab, loadOwnerExtras]);
+    if (!user) return;
+    setSecNewEmail(user.email);
+    const allowed = TAB_DEFS.filter((t) => user.role === "owner" || (!t.ownerOnly && user.permissions.includes(t.id)));
+    setActiveTab((curr) => (allowed.length && !allowed.some((t) => t.id === curr) ? allowed[0].id : curr));
+    loadOwnerExtras(user);
+  }, [user, loadOwnerExtras]);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -888,7 +885,7 @@ export function AdminClient({
                                 customBasePrice: 699,
                                 minCustomQty: 10,
                                 badge: "New",
-                                colors: ["#EFECE4", "#1E1D1B"],
+                                colors: ["#EFECE4", "#0A0A0A"],
                                 description: "Describe fabric weight, finish, and printing suitability.",
                                 image: "",
                               },
@@ -1013,7 +1010,7 @@ export function AdminClient({
 
                           <div className="form-grid">
                             <div className="form-group">
-                              <label>Ready-Made Price ({currency})</label>
+                              <label>Sample / Single Piece Rate ({currency})</label>
                               <input
                                 type="number"
                                 min={0}
@@ -1029,7 +1026,7 @@ export function AdminClient({
                               />
                             </div>
                             <div className="form-group">
-                              <label>Custom Base Price ({currency})</label>
+                              <label>Bulk Quote Base Rate ({currency})</label>
                               <input
                                 type="number"
                                 min={0}
@@ -1050,7 +1047,7 @@ export function AdminClient({
 
                           <div className="form-grid">
                             <div className="form-group">
-                              <label>Minimum Custom Qty</label>
+                              <label>Minimum Bulk Run Qty</label>
                               <input
                                 type="number"
                                 min={1}
@@ -1182,7 +1179,7 @@ export function AdminClient({
                               ))}
                               <input
                                 type="color"
-                                value={colorDrafts[idx] || "#1E1D1B"}
+                                value={colorDrafts[idx] || "#0A0A0A"}
                                 onChange={(e) => setColorDrafts((prev) => ({ ...prev, [idx]: e.target.value }))}
                                 style={{
                                   width: "36px",
@@ -1198,7 +1195,7 @@ export function AdminClient({
                                 type="button"
                                 className="btn btn-outline btn-sm"
                                 onClick={() => {
-                                  const hex = (colorDrafts[idx] || "#1E1D1B").toUpperCase();
+                                  const hex = (colorDrafts[idx] || "#0A0A0A").toUpperCase();
                                   if (!p.colors.includes(hex)) {
                                     setProducts((prev) =>
                                       prev.map((it, i) =>
@@ -1475,56 +1472,139 @@ export function AdminClient({
                 {/* TAB: INQUIRIES (QUOTES & ORDERS FROM NEON DB) */}
                 {activeTab === "inquiries" ? (
                   <div>
-                    <h2 className="display-md" style={{ marginBottom: "1rem" }}>
-                      Customer Quotes, Orders &amp; Messages ({inquiries.length})
-                    </h2>
+                    <div
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "0.75rem",
+                        marginBottom: "1rem",
+                      }}
+                    >
+                      <h2 className="display-md" style={{ margin: 0 }}>
+                        Customer Quotes, Bulk Orders &amp; Messages ({inquiries.length})
+                      </h2>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => loadOwnerExtras(user)}
+                      >
+                        Refresh Quotes
+                      </button>
+                    </div>
                     {inquiries.length === 0 ? (
                       <div className="notice-banner">
                         No quotes, custom orders, or Let&apos;s Talk messages yet. Submissions from customers are saved
                         directly to Neon PostgreSQL and appear here.
                       </div>
                     ) : (
-                      inquiries.map((inq) => (
-                        <div key={inq.id} className="card" style={{ marginBottom: "1rem" }}>
-                          <div
-                            style={{
-                              display: "flex",
-                              justifyContent: "space-between",
-                              alignItems: "center",
-                              flexWrap: "wrap",
-                              gap: "0.5rem",
-                              marginBottom: "0.5rem",
-                            }}
-                          >
-                            <div>
-                              <strong>{inq.customerName}</strong> ·{" "}
-                              <span style={{ color: "var(--ink-muted)" }}>{inq.contact}</span>
+                      inquiries.map((inq) => {
+                        const det = inq.details || {};
+                        const bagItems = Array.isArray(det.items)
+                          ? (det.items as Array<Record<string, unknown>>)
+                          : [];
+                        const sizeObj =
+                          det.sizes && typeof det.sizes === "object"
+                            ? (det.sizes as Record<string, unknown>)
+                            : null;
+                        const detailEntries: Array<[string, string]> = [];
+                        if (det.color) detailEntries.push(["Colour", String(det.color)]);
+                        if (det.placement) detailEntries.push(["Placement", String(det.placement)]);
+                        if (det.sizeMix) detailEntries.push(["Size Mix", String(det.sizeMix)]);
+                        if (sizeObj) {
+                          const s = Object.entries(sizeObj)
+                            .filter(([, v]) => Number(v) > 0)
+                            .map(([k, v]) => `${k}:${v}`)
+                            .join(", ");
+                          if (s) detailEntries.push(["Sizes", s]);
+                        }
+                        if (det.estimatedTotal) detailEntries.push(["Est. Total", String(det.estimatedTotal)]);
+                        if (det.estimatedSubtotal) detailEntries.push(["Est. Subtotal", String(det.estimatedSubtotal)]);
+                        if (det.designStyle) detailEntries.push(["Design Style", String(det.designStyle)]);
+                        if (det.designText) detailEntries.push(["Brand / Text", String(det.designText)]);
+                        if (det.uploadNotes) detailEntries.push(["Artwork Notes", String(det.uploadNotes)]);
+                        if (det.designBrief) detailEntries.push(["Design Brief", String(det.designBrief)]);
+                        if (det.notes) detailEntries.push(["Customer Notes", String(det.notes)]);
+                        if (det.message) detailEntries.push(["Message", String(det.message)]);
+
+                        return (
+                          <div key={inq.id} className="card" style={{ marginBottom: "1rem" }}>
+                            <div
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                flexWrap: "wrap",
+                                gap: "0.5rem",
+                                marginBottom: "0.5rem",
+                              }}
+                            >
+                              <div>
+                                <strong>{inq.customerName}</strong> ·{" "}
+                                <span style={{ color: "var(--ink-muted)" }}>{inq.contact}</span>
+                              </div>
+                              <span className="admin-badge active">{inq.type}</span>
                             </div>
-                            <span className="admin-badge active">{inq.type}</span>
-                          </div>
-                          <div style={{ fontSize: "0.94rem", color: "var(--ink-muted)" }}>
-                            {inq.garment ? `Garment: ${inq.garment} · ` : ""}
-                            {inq.quantity ? `Qty: ${inq.quantity} · ` : ""}
-                            {inq.method ? `Method: ${inq.method} · ` : ""}
-                            {inq.designOption || ""}
-                          </div>
-                          {inq.artworkUrl ? (
-                            <div style={{ marginTop: "0.5rem" }}>
-                              <a
-                                href={inq.artworkUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                style={{ textDecoration: "underline", color: "var(--accent)" }}
+                            <div style={{ fontSize: "0.94rem", color: "var(--ink-muted)" }}>
+                              {inq.garment ? `Garment: ${inq.garment} · ` : ""}
+                              {inq.quantity ? `Qty: ${inq.quantity} pcs · ` : ""}
+                              {inq.method ? `Method: ${inq.method} · ` : ""}
+                              {inq.designOption || ""}
+                            </div>
+                            {bagItems.length > 0 ? (
+                              <div className="summary-box" style={{ margin: "0.65rem 0 0", padding: "0.75rem 0.9rem" }}>
+                                <div style={{ fontSize: "0.78rem", fontWeight: 700, textTransform: "uppercase" }}>
+                                  Bulk Quote Bag Items ({bagItems.length})
+                                </div>
+                                {bagItems.map((bi, biIdx) => (
+                                  <div key={biIdx} style={{ fontSize: "0.88rem", color: "var(--ink-muted)" }}>
+                                    {String(bi.qty || 1)}× {String(bi.name || "")} ({String(bi.color || "")}) ·{" "}
+                                    {String(bi.method || "")}{" "}
+                                    {bi.sizes ? `· Sizes: ${String(bi.sizes)}` : ""}{" "}
+                                    {bi.estUnit ? `· ${String(bi.estUnit)}/pc` : ""}
+                                  </div>
+                                ))}
+                              </div>
+                            ) : null}
+                            {detailEntries.length > 0 ? (
+                              <div
+                                style={{
+                                  marginTop: "0.55rem",
+                                  paddingTop: "0.55rem",
+                                  borderTop: "1px solid var(--border)",
+                                  display: "flex",
+                                  flexWrap: "wrap",
+                                  gap: "0.45rem 1.25rem",
+                                  fontSize: "0.88rem",
+                                  color: "var(--ink-muted)",
+                                }}
                               >
-                                View Uploaded Artwork (Cloudinary)
-                              </a>
+                                {detailEntries.map(([label, val]) => (
+                                  <span key={label}>
+                                    <strong style={{ color: "var(--ink)" }}>{label}:</strong> {val}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : null}
+                            {inq.artworkUrl ? (
+                              <div style={{ marginTop: "0.5rem" }}>
+                                <a
+                                  href={inq.artworkUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  style={{ textDecoration: "underline", color: "var(--ink)" }}
+                                >
+                                  View Uploaded Artwork (Cloudinary)
+                                </a>
+                              </div>
+                            ) : null}
+                            <div style={{ fontSize: "0.82rem", color: "var(--ink-subtle)", marginTop: "0.5rem" }}>
+                              Ref: {inq.id} · {new Date(inq.createdAt).toLocaleString()}
                             </div>
-                          ) : null}
-                          <div style={{ fontSize: "0.82rem", color: "var(--ink-subtle)", marginTop: "0.45rem" }}>
-                            Ref: {inq.id} · {new Date(inq.createdAt).toLocaleString()}
                           </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 ) : null}

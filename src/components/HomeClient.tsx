@@ -58,6 +58,7 @@ export function HomeClient({ initialData }: HomeClientProps) {
   const [qvMethod, setQvMethod] = useState<string>("Blank / Unprinted");
   const [qvSizeMix, setQvSizeMix] = useState<string>("Assorted (S–XL)");
   const [qvConfirmation, setQvConfirmation] = useState<string | null>(null);
+  const [qvError, setQvError] = useState("");
   const [qvSubmitting, setQvSubmitting] = useState(false);
 
   // Quote Bag state (no buying/selling — pure bulk quote list)
@@ -214,6 +215,7 @@ export function HomeClient({ initialData }: HomeClientProps) {
     setQvMethod("Blank / Unprinted");
     setQvSizeMix("Assorted (S–XL)");
     setQvConfirmation(null);
+    setQvError("");
   }
 
   function addItemToQuoteBag(item: Omit<QuoteBagItem, "key">) {
@@ -315,6 +317,7 @@ export function HomeClient({ initialData }: HomeClientProps) {
     const file = e.target.files?.[0];
     if (!file) return;
     setArtworkFileName(file.name);
+    setArtworkCloudUrl("");
 
     const reader = new FileReader();
     reader.onload = (ev) => {
@@ -344,6 +347,7 @@ export function HomeClient({ initialData }: HomeClientProps) {
   async function handleQuickQuoteSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!quickViewProduct) return;
+    setQvError("");
     setQvSubmitting(true);
     const fd = new FormData(e.currentTarget);
     const custName = String(fd.get("custName") || "").trim();
@@ -353,7 +357,7 @@ export function HomeClient({ initialData }: HomeClientProps) {
     const colorName = getColorLabel(colorHex);
 
     try {
-      await fetch("/api/inquiries", {
+      const res = await fetch("/api/inquiries", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -367,9 +371,13 @@ export function HomeClient({ initialData }: HomeClientProps) {
           details: { sku: quickViewProduct.sku, sizeMix: qvSizeMix, color: colorName, notes },
         }),
       });
+      const json = (await res.json()) as { inquiry?: { id: string }; error?: string };
+      if (!res.ok) throw new Error(json.error || "Failed to log quote request.");
       setQvConfirmation(
-        `Quote logged for ${qvQty} × ${quickViewProduct.name} (${colorName}). Our studio will respond via ${contact}.`
+        `Quote ${json.inquiry?.id || ""} logged for ${qvQty} × ${quickViewProduct.name} (${colorName}). Our studio will respond via ${contact}.`
       );
+    } catch (err) {
+      setQvError(err instanceof Error ? err.message : "Could not send quote request.");
     } finally {
       setQvSubmitting(false);
     }
@@ -476,7 +484,7 @@ export function HomeClient({ initialData }: HomeClientProps) {
       designMode === "upload" ? "Client-supplied artwork" : `LAM Studio Design (${designStyle})`;
 
     try {
-      await fetch("/api/inquiries", {
+      const res = await fetch("/api/inquiries", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -500,14 +508,16 @@ export function HomeClient({ initialData }: HomeClientProps) {
           },
         }),
       });
+      const json = (await res.json()) as { inquiry?: { id: string }; error?: string };
+      if (!res.ok) throw new Error(json.error || "Could not submit quote request.");
 
       setCustomModal({
         title: "Bulk Proof & Quote Request Received",
         html: (
           <>
             <div className="notice-banner" style={{ marginBottom: "1rem" }}>
-              Thank you, <strong>{custName}</strong>. Your bulk specification has been logged and our team will email
-              a formal quote &amp; digital placement proof to <strong>{custEmail}</strong>.
+              Thank you, <strong>{custName}</strong>. Reference <strong>{json.inquiry?.id || "LAM"}</strong> has been
+              logged and our team will email a formal quote &amp; digital placement proof to <strong>{custEmail}</strong>.
             </div>
             <div className="summary-box">
               <div className="summary-row">
@@ -537,6 +547,22 @@ export function HomeClient({ initialData }: HomeClientProps) {
                   {estimatedTotal}
                 </strong>
               </div>
+            </div>
+            <div style={{ textAlign: "right" }}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setCustomModal(null)}>
+                Close
+              </button>
+            </div>
+          </>
+        ),
+      });
+    } catch (err) {
+      setCustomModal({
+        title: "Could Not Submit Request",
+        html: (
+          <>
+            <div className="notice-banner" style={{ marginBottom: "1rem" }}>
+              {err instanceof Error ? err.message : "Network error while saving your request."}
             </div>
             <div style={{ textAlign: "right" }}>
               <button type="button" className="btn btn-primary btn-sm" onClick={() => setCustomModal(null)}>
@@ -1106,7 +1132,9 @@ export function HomeClient({ initialData }: HomeClientProps) {
                           </strong>
                           <span style={{ fontSize: "0.9rem", color: "var(--ink-muted)" }}>
                             {artworkFileName
-                              ? `Uploaded: ${artworkFileName}`
+                              ? artworkCloudUrl
+                                ? `Uploaded to Cloudinary: ${artworkFileName}`
+                                : `Preview ready: ${artworkFileName}`
                               : "Recommended: transparent PNG or vector SVG"}
                           </span>
                           <input
@@ -1534,6 +1562,11 @@ export function HomeClient({ initialData }: HomeClientProps) {
                 <p style={{ fontSize: "0.86rem", color: "var(--ink-muted)", margin: "0 0 0.65rem" }}>
                   Or submit a quick single-item bulk quote directly:
                 </p>
+                {qvError ? (
+                  <div className="notice-banner" style={{ marginBottom: "0.75rem" }}>
+                    {qvError}
+                  </div>
+                ) : null}
                 <div className="form-grid">
                   <div className="form-group">
                     <label htmlFor="qv-name">Your Name</label>

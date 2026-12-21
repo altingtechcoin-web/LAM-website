@@ -526,7 +526,7 @@ export async function createInquiry(input: {
   details?: Record<string, unknown>;
   artworkUrl?: string;
 }): Promise<InquiryRecord> {
-  const id = `LAM-${Date.now().toString().slice(-6)}`;
+  const id = `LAM-${Date.now().toString(36).toUpperCase().slice(-5)}-${randomUUID().slice(0, 4).toUpperCase()}`;
   const record: InquiryRecord = {
     id,
     type: input.type,
