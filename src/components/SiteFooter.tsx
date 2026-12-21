@@ -19,7 +19,7 @@ export function SiteFooter({ site, printMethods, showAdminButton = true }: SiteF
             <div className="brand-mark">
               <span className="brand-mark__logo">{site.brandName || "LAM"}</span>
             </div>
-            <p style={{ color: "#b7b0a3", maxWidth: "34ch", marginTop: "0.75rem" }}>{site.footerBlurb}</p>
+            <p style={{ color: "#a3a3a3", maxWidth: "34ch", marginTop: "0.75rem" }}>{site.footerBlurb}</p>
           </div>
 
           <div>
@@ -49,7 +49,7 @@ export function SiteFooter({ site, printMethods, showAdminButton = true }: SiteF
             <Link
               href="/admin"
               className="btn btn-outline btn-sm"
-              style={{ color: "#ded9cf", borderColor: "rgba(255,255,255,0.28)" }}
+              style={{ color: "#ffffff", backgroundColor: "transparent", borderColor: "rgba(255,255,255,0.35)" }}
             >
               Admin
             </Link>

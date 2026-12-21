@@ -247,7 +247,7 @@ export function SiteHeader({
               Tell us what garments, quantities, and printing method you need, and we&apos;ll send your custom quote.
             </p>
             {formError ? (
-              <div className="notice-banner" style={{ marginBottom: "1rem", borderColor: "#c96c5b" }}>
+              <div className="notice-banner" style={{ marginBottom: "1rem", borderColor: "#0a0a0a" }}>
                 {formError}
               </div>
             ) : null}
@@ -374,7 +374,7 @@ export function SiteHeader({
               <div className="summary-row">
                 <span>Mobile / WhatsApp</span>
                 <strong>
-                  <a href={`tel:${cleanPhone}`} style={{ textDecoration: "underline", color: "var(--accent)" }}>
+                  <a href={`tel:${cleanPhone}`} style={{ textDecoration: "underline", color: "var(--ink)" }}>
                     {site.phone}
                   </a>
                 </strong>
@@ -393,7 +393,7 @@ export function SiteHeader({
               </div>
             </div>
             {formError ? (
-              <div className="notice-banner" style={{ marginBottom: "1rem", borderColor: "#c96c5b" }}>
+              <div className="notice-banner" style={{ marginBottom: "1rem", borderColor: "#0a0a0a" }}>
                 {formError}
               </div>
             ) : null}

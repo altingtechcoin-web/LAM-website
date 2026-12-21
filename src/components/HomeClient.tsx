@@ -11,14 +11,39 @@ interface HomeClientProps {
   initialData: SitePayload;
 }
 
+interface QuoteBagItem {
+  key: string;
+  productId: string;
+  sku: string;
+  name: string;
+  gsm: string;
+  colorName: string;
+  colorHex: string;
+  mode: "Bulk Blank" | "Custom Printed" | "Sample + Bulk";
+  method: string;
+  placement?: string;
+  sizesSummary: string;
+  quantity: number;
+  unitEstimate: number;
+}
+
+function getTierMultiplier(qty: number): number {
+  if (qty >= 100) return 0.85;
+  if (qty >= 50) return 0.9;
+  if (qty >= 25) return 0.95;
+  return 1;
+}
+
 export function HomeClient({ initialData }: HomeClientProps) {
   const { currency, site, colors, products, printMethods } = initialData;
 
   const [activeTab, setActiveTab] = useState<"home" | "collections" | "customise">("home");
   const [heroColor, setHeroColor] = useState<string>(products[0]?.colors[0] || "#EFECE4");
 
-  // Collections state
+  // Collections e-commerce state
   const [activeCategory, setActiveCategory] = useState<string>("All");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [sortBy, setSortBy] = useState<"featured" | "price-asc" | "price-desc" | "moq-asc">("featured");
   const [selectedColors, setSelectedColors] = useState<Record<string, string>>(() => {
     const map: Record<string, string> = {};
     products.forEach((p) => {
@@ -26,11 +51,23 @@ export function HomeClient({ initialData }: HomeClientProps) {
     });
     return map;
   });
-  const [readyOrderProduct, setReadyOrderProduct] = useState<Product | null>(null);
-  const [readyOrderConfirmation, setReadyOrderConfirmation] = useState<string | null>(null);
-  const [readyOrderSubmitting, setReadyOrderSubmitting] = useState(false);
 
-  // Customise state
+  // Product Quick View & Bulk Quote Modal state
+  const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
+  const [qvQty, setQvQty] = useState<number>(25);
+  const [qvMethod, setQvMethod] = useState<string>("Blank / Unprinted");
+  const [qvSizeMix, setQvSizeMix] = useState<string>("Assorted (S–XL)");
+  const [qvConfirmation, setQvConfirmation] = useState<string | null>(null);
+  const [qvSubmitting, setQvSubmitting] = useState(false);
+
+  // Quote Bag state (no buying/selling — pure bulk quote list)
+  const [quoteBag, setQuoteBag] = useState<QuoteBagItem[]>([]);
+  const [bagOpen, setBagOpen] = useState(false);
+  const [bagSubmitting, setBagSubmitting] = useState(false);
+  const [bagSubmittedRef, setBagSubmittedRef] = useState<string | null>(null);
+  const [bagError, setBagError] = useState("");
+
+  // Customise studio state
   const [designMode, setDesignMode] = useState<"upload" | "design">("upload");
   const [studioProductId, setStudioProductId] = useState<string>(products[0]?.id || "");
   const [studioColor, setStudioColor] = useState<string>(products[0]?.colors[0] || "#EFECE4");
@@ -93,12 +130,33 @@ export function HomeClient({ initialData }: HomeClientProps) {
   }, []);
 
   const firstProduct = products[0] || null;
-  const heroColors = firstProduct?.colors?.length ? firstProduct.colors : ["#EFECE4", "#1E1D1B", "#9E4F34", "#2A3B32"];
+  const heroColors = firstProduct?.colors?.length ? firstProduct.colors : ["#EFECE4", "#1E1D1B", "#2A3B32", "#4D5966"];
 
   const filteredProducts = useMemo(() => {
-    if (activeCategory === "All") return products;
-    return products.filter((p) => p.category === activeCategory);
-  }, [activeCategory, products]);
+    const q = searchQuery.trim().toLowerCase();
+    const list = products.filter((p) => {
+      const catMatch = activeCategory === "All" || p.category === activeCategory;
+      if (!catMatch) return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q) ||
+        p.gsm.toLowerCase().includes(q) ||
+        p.fabric.toLowerCase().includes(q)
+      );
+    });
+
+    const sorted = [...list];
+    if (sortBy === "price-asc") {
+      sorted.sort((a, b) => a.customBasePrice - b.customBasePrice);
+    } else if (sortBy === "price-desc") {
+      sorted.sort((a, b) => b.customBasePrice - a.customBasePrice);
+    } else if (sortBy === "moq-asc") {
+      sorted.sort((a, b) => a.minCustomQty - b.minCustomQty);
+    }
+    return sorted;
+  }, [activeCategory, products, searchQuery, sortBy]);
 
   const studioProduct = useMemo(
     () => products.find((p) => p.id === studioProductId) || products[0],
@@ -117,11 +175,21 @@ export function HomeClient({ initialData }: HomeClientProps) {
 
   const estimatedTotal = useMemo(() => {
     if (!studioProduct || !studioMethod) return 0;
-    const discount = totalUnits >= 100 ? 0.85 : totalUnits >= 50 ? 0.9 : totalUnits >= 25 ? 0.95 : 1;
+    const discount = getTierMultiplier(totalUnits);
     const unitCost = (studioProduct.customBasePrice + studioMethod.surcharge) * discount;
     const designFee = designMode === "design" ? Number(site.designServiceFee) || 0 : 0;
     return Math.round(totalUnits * unitCost + designFee);
   }, [studioProduct, studioMethod, totalUnits, designMode, site.designServiceFee]);
+
+  const bagTotalUnits = useMemo(() => quoteBag.reduce((acc, item) => acc + item.quantity, 0), [quoteBag]);
+  const bagEstimatedValue = useMemo(
+    () => quoteBag.reduce((acc, item) => acc + item.quantity * item.unitEstimate, 0),
+    [quoteBag]
+  );
+
+  function getColorLabel(hex: string): string {
+    return colors.find((c) => c.hex.toLowerCase() === hex.toLowerCase())?.name || hex;
+  }
 
   function selectStudioGarment(pid: string, preferredColor?: string) {
     const prod = products.find((p) => p.id === pid) || products[0];
@@ -140,12 +208,114 @@ export function HomeClient({ initialData }: HomeClientProps) {
     document.getElementById("customise")?.scrollIntoView({ behavior: "smooth" });
   }
 
+  function openQuickView(prod: Product) {
+    setQuickViewProduct(prod);
+    setQvQty(Math.max(prod.minCustomQty, 25));
+    setQvMethod("Blank / Unprinted");
+    setQvSizeMix("Assorted (S–XL)");
+    setQvConfirmation(null);
+  }
+
+  function addItemToQuoteBag(item: Omit<QuoteBagItem, "key">) {
+    const key = `${item.productId}::${item.colorHex}::${item.method}::${item.placement || "none"}`;
+    setQuoteBag((prev) => {
+      const existingIdx = prev.findIndex((x) => x.key === key);
+      if (existingIdx >= 0) {
+        return prev.map((x, idx) =>
+          idx === existingIdx
+            ? {
+                ...x,
+                quantity: x.quantity + item.quantity,
+                sizesSummary: item.sizesSummary,
+                unitEstimate: item.unitEstimate,
+              }
+            : x
+        );
+      }
+      return [...prev, { ...item, key }];
+    });
+  }
+
+  function handleQuickAddToBag() {
+    if (!quickViewProduct) return;
+    const colorHex = selectedColors[quickViewProduct.id] || quickViewProduct.colors[0] || "#EFECE4";
+    const matchedMethod = printMethods.find((m) => m.name === qvMethod);
+    const surcharge = matchedMethod ? matchedMethod.surcharge : 0;
+    const isBlank = qvMethod === "Blank / Unprinted";
+    const base = isBlank && qvQty < quickViewProduct.minCustomQty ? quickViewProduct.readyPrice : quickViewProduct.customBasePrice;
+    const unitEstimate = Math.round((base + surcharge) * getTierMultiplier(qvQty));
+
+    addItemToQuoteBag({
+      productId: quickViewProduct.id,
+      sku: quickViewProduct.sku,
+      name: quickViewProduct.name,
+      gsm: quickViewProduct.gsm,
+      colorName: getColorLabel(colorHex),
+      colorHex,
+      mode: matchedMethod ? "Custom Printed" : qvQty < quickViewProduct.minCustomQty ? "Sample + Bulk" : "Bulk Blank",
+      method: qvMethod,
+      sizesSummary: qvSizeMix,
+      quantity: Math.max(1, qvQty),
+      unitEstimate,
+    });
+    setQuickViewProduct(null);
+    setBagSubmittedRef(null);
+    setBagOpen(true);
+  }
+
+  function handleAddStudioRunToBag() {
+    if (!studioProduct || !studioMethod) return;
+    if (totalUnits < studioProduct.minCustomQty) {
+      setCustomModal({
+        title: "Minimum Bulk Run",
+        html: (
+          <>
+            <p style={{ marginTop: 0, color: "var(--ink-muted)" }}>
+              <strong>{studioProduct.name}</strong> has a minimum custom run of{" "}
+              <strong>{studioProduct.minCustomQty} units</strong> (currently {totalUnits} pcs).
+            </p>
+            <div style={{ textAlign: "right", marginTop: "1rem" }}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setCustomModal(null)}>
+                Update Sizes
+              </button>
+            </div>
+          </>
+        ),
+      });
+      return;
+    }
+
+    const sizesSummary = Object.entries(sizeQty)
+      .filter(([, count]) => count > 0)
+      .map(([sz, count]) => `${sz}:${count}`)
+      .join(", ");
+    const unitEstimate = Math.round(
+      (studioProduct.customBasePrice + studioMethod.surcharge) * getTierMultiplier(totalUnits)
+    );
+
+    addItemToQuoteBag({
+      productId: studioProduct.id,
+      sku: studioProduct.sku,
+      name: studioProduct.name,
+      gsm: studioProduct.gsm,
+      colorName: getColorLabel(studioColor),
+      colorHex: studioColor,
+      mode: "Custom Printed",
+      method: `${studioMethod.name} (${designMode === "upload" ? "Client Art" : "LAM Design"})`,
+      placement: placement.replace("-", " "),
+      sizesSummary,
+      quantity: totalUnits,
+      unitEstimate,
+    });
+    setBagSubmittedRef(null);
+    setBagOpen(true);
+  }
+
   async function handleArtworkUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
     setArtworkFileName(file.name);
 
-    // Local preview right away
     const reader = new FileReader();
     reader.onload = (ev) => {
       if (typeof ev.target?.result === "string") {
@@ -154,7 +324,6 @@ export function HomeClient({ initialData }: HomeClientProps) {
     };
     reader.readAsDataURL(file);
 
-    // Try uploading to Cloudinary via server API
     setUploadingArtwork(true);
     try {
       const fd = new FormData();
@@ -172,37 +341,89 @@ export function HomeClient({ initialData }: HomeClientProps) {
     }
   }
 
-  async function handleReadyOrderSubmit(e: React.FormEvent<HTMLFormElement>) {
+  async function handleQuickQuoteSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!readyOrderProduct) return;
-    setReadyOrderSubmitting(true);
+    if (!quickViewProduct) return;
+    setQvSubmitting(true);
     const fd = new FormData(e.currentTarget);
-    const size = String(fd.get("size") || "M");
-    const qty = Number(fd.get("qty") || 1);
-    const email = String(fd.get("email") || "").trim();
-    const colorHex = selectedColors[readyOrderProduct.id] || readyOrderProduct.colors[0];
-    const colorName = colors.find((c) => c.hex === colorHex)?.name || colorHex;
+    const custName = String(fd.get("custName") || "").trim();
+    const contact = String(fd.get("contact") || "").trim();
+    const notes = String(fd.get("notes") || "").trim();
+    const colorHex = selectedColors[quickViewProduct.id] || quickViewProduct.colors[0];
+    const colorName = getColorLabel(colorHex);
 
     try {
       await fetch("/api/inquiries", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          type: "ready-made",
-          customerName: email,
-          contact: email,
-          garment: readyOrderProduct.name,
-          quantity: qty,
-          method: "Ready-Made",
-          designOption: "Ready-Made",
-          details: { sku: readyOrderProduct.sku, size, color: colorName },
+          type: "quote",
+          customerName: custName,
+          contact,
+          garment: quickViewProduct.name,
+          quantity: qvQty,
+          method: qvMethod,
+          designOption: qvMethod === "Blank / Unprinted" ? "Blank / Sample Inquiry" : "Bulk Custom Quote",
+          details: { sku: quickViewProduct.sku, sizeMix: qvSizeMix, color: colorName, notes },
         }),
       });
-      setReadyOrderConfirmation(
-        `${qty} × Size ${size} (${colorName}) — confirmation queued for ${email}.`
+      setQvConfirmation(
+        `Quote logged for ${qvQty} × ${quickViewProduct.name} (${colorName}). Our studio will respond via ${contact}.`
       );
     } finally {
-      setReadyOrderSubmitting(false);
+      setQvSubmitting(false);
+    }
+  }
+
+  async function handleSubmitQuoteBag(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!quoteBag.length) return;
+    setBagError("");
+    setBagSubmitting(true);
+    const fd = new FormData(e.currentTarget);
+    const customerName = String(fd.get("bagName") || "").trim();
+    const contact = String(fd.get("bagContact") || "").trim();
+    const notes = String(fd.get("bagNotes") || "").trim();
+
+    const garmentList = quoteBag.map((i) => `${i.quantity}× ${i.name} (${i.colorName})`).join(" | ");
+    const methodsSummary = Array.from(new Set(quoteBag.map((i) => i.method))).join(", ");
+
+    try {
+      const res = await fetch("/api/inquiries", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "quote",
+          customerName,
+          contact,
+          garment: garmentList,
+          quantity: bagTotalUnits,
+          method: methodsSummary,
+          designOption: "Multi-Item Bulk Quote Bag",
+          details: {
+            items: quoteBag.map((i) => ({
+              sku: i.sku,
+              name: i.name,
+              color: i.colorName,
+              qty: i.quantity,
+              method: i.method,
+              placement: i.placement || "N/A",
+              sizes: i.sizesSummary,
+              estUnit: `${currency}${i.unitEstimate}`,
+            })),
+            estimatedSubtotal: `${currency}${bagEstimatedValue}`,
+            notes,
+          },
+        }),
+      });
+      const json = (await res.json()) as { inquiry?: { id: string }; error?: string };
+      if (!res.ok) throw new Error(json.error || "Failed to submit bulk quote");
+      setBagSubmittedRef(json.inquiry?.id || "LAM-BULK");
+      setQuoteBag([]);
+    } catch (err) {
+      setBagError(err instanceof Error ? err.message : "Failed to submit bulk quote");
+    } finally {
+      setBagSubmitting(false);
     }
   }
 
@@ -220,15 +441,15 @@ export function HomeClient({ initialData }: HomeClientProps) {
               <strong>{studioProduct.minCustomQty} units</strong> (you currently selected {totalUnits}).
             </p>
             <p style={{ fontSize: "0.95rem", color: "var(--ink-muted)" }}>
-              Please adjust your size breakdown, or use the{" "}
+              Please increase your size breakdown, or use{" "}
               <a
                 href="#collections"
                 onClick={() => setCustomModal(null)}
-                style={{ textDecoration: "underline", color: "var(--accent)" }}
+                style={{ textDecoration: "underline", color: "var(--ink)" }}
               >
                 Collections
               </a>{" "}
-              section for single-unit ready-made orders.
+              to request sample pieces.
             </p>
             <div style={{ textAlign: "right", marginTop: "1rem" }}>
               <button type="button" className="btn btn-primary btn-sm" onClick={() => setCustomModal(null)}>
@@ -250,7 +471,7 @@ export function HomeClient({ initialData }: HomeClientProps) {
     const designText = String(fd.get("designText") || "").trim();
     const designBrief = String(fd.get("designBrief") || "").trim();
 
-    const colorName = colors.find((c) => c.hex === studioColor)?.name || studioColor;
+    const colorName = getColorLabel(studioColor);
     const modeLabel =
       designMode === "upload" ? "Client-supplied artwork" : `LAM Studio Design (${designStyle})`;
 
@@ -281,12 +502,12 @@ export function HomeClient({ initialData }: HomeClientProps) {
       });
 
       setCustomModal({
-        title: "Custom Proof & Order Request Received",
+        title: "Bulk Proof & Quote Request Received",
         html: (
           <>
             <div className="notice-banner" style={{ marginBottom: "1rem" }}>
-              Thank you, <strong>{custName}</strong>. Your custom specification has been logged and our team will
-              email a digital placement proof to <strong>{custEmail}</strong>.
+              Thank you, <strong>{custName}</strong>. Your bulk specification has been logged and our team will email
+              a formal quote &amp; digital placement proof to <strong>{custEmail}</strong>.
             </div>
             <div className="summary-box">
               <div className="summary-row">
@@ -310,7 +531,7 @@ export function HomeClient({ initialData }: HomeClientProps) {
                 <strong>{totalUnits} units</strong>
               </div>
               <div className="summary-row total">
-                <span>Estimated Quote</span>
+                <span>Estimated Bulk Quote</span>
                 <strong>
                   {currency}
                   {estimatedTotal}
@@ -330,7 +551,7 @@ export function HomeClient({ initialData }: HomeClientProps) {
     }
   }
 
-  const studioColorName = colors.find((c) => c.hex === studioColor)?.name || "Custom";
+  const studioColorName = getColorLabel(studioColor);
 
   return (
     <>
@@ -338,23 +559,26 @@ export function HomeClient({ initialData }: HomeClientProps) {
 
       <main>
         {/* ==============================================================
-            TAB 1: HOME
+            TAB 1: HOME — E-COMMERCE BULK STOREFRONT HERO
             ============================================================== */}
         <section id="home" className="hero" data-spy-section="home">
           <div className="container hero-grid">
             <div>
-              <span className="eyebrow">{site.heroEyebrow}</span>
-              <h1 className="display-xl" style={{ marginTop: "0.6rem" }}>
+              <div className="hero-mode-pill">Bulk Quote &amp; Custom Apparel Storefront · No Checkout</div>
+              <span className="eyebrow" style={{ display: "block" }}>
+                {site.heroEyebrow}
+              </span>
+              <h1 className="display-xl" style={{ marginTop: "0.45rem" }}>
                 {site.heroTitle}
               </h1>
-              <p className="lead" style={{ marginTop: "1.1rem" }}>
+              <p className="lead" style={{ marginTop: "1rem" }}>
                 {site.heroSubtitle}
               </p>
               <div className="hero-actions">
                 <a href="#collections" className="btn btn-primary">
                   {site.heroPrimaryCta}
                 </a>
-                <a href="#customise" className="btn btn-accent">
+                <a href="#customise" className="btn btn-outline">
                   {site.heroSecondaryCta}
                 </a>
               </div>
@@ -383,9 +607,16 @@ export function HomeClient({ initialData }: HomeClientProps) {
                 <div className="garment-float">
                   <GarmentVisual product={firstProduct} fillHex={heroColor} />
                 </div>
+                {firstProduct ? (
+                  <span className="hero-showcase__price-chip">
+                    Bulk from {currency}
+                    {firstProduct.customBasePrice}/pc
+                  </span>
+                ) : null}
               </div>
+
               <div className="hero-showcase__caption">
-                <span>Available ready-made or custom printed</span>
+                <span>Colourway: {getColorLabel(heroColor)}</span>
                 <div style={{ display: "flex", gap: "0.45rem" }} aria-label="Preview colours">
                   {heroColors.map((hex) => (
                     <button
@@ -399,18 +630,61 @@ export function HomeClient({ initialData }: HomeClientProps) {
                   ))}
                 </div>
               </div>
+
+              {firstProduct ? (
+                <div className="hero-showcase__actions">
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => {
+                      setSelectedColors((prev) => ({ ...prev, [firstProduct.id]: heroColor }));
+                      openQuickView(firstProduct);
+                    }}
+                  >
+                    Request Bulk Quote
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => jumpToCustomise(undefined, firstProduct.id, heroColor)}
+                  >
+                    Customise Garment
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          {/* E-Commerce Category Navigation Strip */}
+          <div className="ecom-category-strip" style={{ marginTop: "2.75rem" }}>
+            <div className="container ecom-category-strip__inner">
+              <div className="ecom-category-links" aria-label="Shop categories for bulk quote">
+                {["All", "Tees", "Hoodies & Fleece", "Workwear & Polos", "Accessories"].map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    className={`ecom-cat-chip${activeCategory === cat ? " active" : ""}`}
+                    onClick={() => {
+                      setActiveCategory(cat);
+                      document.getElementById("collections")?.scrollIntoView({ behavior: "smooth" });
+                    }}
+                  >
+                    {cat === "All" ? "All Blanks" : cat}
+                  </button>
+                ))}
+              </div>
+              <span className="ecom-capabilities-note">
+                DTF · Vinyl · Sublimation · Screen Printing · Acrylic Laser Cutting
+              </span>
             </div>
           </div>
 
           {/* Core Offerings */}
-          <div
-            className="container"
-            style={{ marginTop: "3.5rem", paddingTop: "3rem", borderTop: "1px solid var(--border)" }}
-          >
+          <div className="container" style={{ marginTop: "3rem" }}>
             <div className="section-header">
               <div>
                 <span className="eyebrow">{site.howEyebrow}</span>
-                <h2 className="display-lg" style={{ marginTop: "0.4rem" }}>
+                <h2 className="display-lg" style={{ marginTop: "0.35rem" }}>
                   {site.howTitle}
                 </h2>
               </div>
@@ -422,22 +696,22 @@ export function HomeClient({ initialData }: HomeClientProps) {
             <div className="grid-2">
               <article className="pillar-card" data-reveal>
                 <div>
-                  <span className="pillar-num">01</span>
+                  <span className="pillar-num">01 · READY-MADE &amp; BLANK CATALOG</span>
                   <h3>{site.pillar1Title}</h3>
                   <p>{site.pillar1Desc}</p>
                 </div>
-                <a href="#collections" className="btn btn-primary btn-sm">
+                <a href="#collections" className="btn btn-outline btn-sm">
                   {site.pillar1Cta}
                 </a>
               </article>
 
               <article className="pillar-card" data-reveal>
                 <div>
-                  <span className="pillar-num">02</span>
+                  <span className="pillar-num">02 · BULK CUSTOM PRINTING</span>
                   <h3>{site.pillar2Title}</h3>
                   <p>{site.pillar2Desc}</p>
                 </div>
-                <a href="#customise" className="btn btn-accent btn-sm">
+                <a href="#customise" className="btn btn-primary btn-sm">
                   {site.pillar2Cta}
                 </a>
               </article>
@@ -447,16 +721,16 @@ export function HomeClient({ initialData }: HomeClientProps) {
           {/* Custom Printing Overview (Option A & Option B) */}
           <div
             className="container"
-            style={{ marginTop: "3.5rem", paddingTop: "3rem", borderTop: "1px solid var(--border)" }}
+            style={{ marginTop: "3.25rem", paddingTop: "2.75rem", borderTop: "1px solid var(--border)" }}
           >
             <div className="section-header">
               <div>
                 <span className="eyebrow">{site.customSectionEyebrow}</span>
-                <h2 className="display-lg" style={{ marginTop: "0.4rem" }}>
+                <h2 className="display-lg" style={{ marginTop: "0.35rem" }}>
                   {site.customSectionTitle}
                 </h2>
               </div>
-              <a href="#customise" className="btn btn-accent">
+              <a href="#customise" className="btn btn-primary btn-sm">
                 Customise Your Clothing
               </a>
             </div>
@@ -495,7 +769,7 @@ export function HomeClient({ initialData }: HomeClientProps) {
                 </ul>
                 <button
                   type="button"
-                  className="btn btn-accent btn-sm"
+                  className="btn btn-primary btn-sm"
                   onClick={() => jumpToCustomise("design")}
                 >
                   {site.optionBCta}
@@ -506,111 +780,189 @@ export function HomeClient({ initialData }: HomeClientProps) {
         </section>
 
         {/* ==============================================================
-            TAB 2: COLLECTIONS
+            TAB 2: COLLECTIONS — E-COMMERCE BULK CATALOG
             ============================================================== */}
         <section id="collections" className="section surface-band" data-spy-section="collections">
           <div className="container">
             <div className="section-header">
               <div>
                 <span className="eyebrow">{site.collectionsEyebrow}</span>
-                <h2 className="display-lg" style={{ marginTop: "0.4rem" }}>
+                <h2 className="display-lg" style={{ marginTop: "0.35rem" }}>
                   {site.collectionsTitle}
                 </h2>
-                <p className="lead" style={{ marginTop: "0.65rem" }}>
+                <p className="lead" style={{ marginTop: "0.6rem" }}>
                   {site.collectionsSubtitle}
                 </p>
               </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  setBagSubmittedRef(null);
+                  setBagOpen(true);
+                }}
+              >
+                Quote Bag ({quoteBag.length} · {bagTotalUnits} pcs)
+              </button>
             </div>
 
-            <div className="filter-bar" role="tablist" aria-label="Filter collections">
-              {["All", "Tees", "Hoodies & Fleece", "Workwear & Polos", "Accessories"].map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  className={`filter-pill${activeCategory === cat ? " active" : ""}`}
-                  onClick={() => setActiveCategory(cat)}
-                >
-                  {cat === "All" ? "All Silhouettes" : cat}
-                </button>
-              ))}
-            </div>
-
-            <div className="grid-3">
-              {filteredProducts.map((p, idx) => {
-                const activeHex = selectedColors[p.id] || p.colors[0] || "#EFECE4";
-                return (
-                  <article
-                    key={p.id}
-                    id={p.id}
-                    className="product-card fade-in-item"
-                    style={{ animationDelay: `${idx * 45}ms` }}
+            <div className="ecom-toolbar">
+              <div className="filter-bar" role="tablist" aria-label="Filter collections">
+                {["All", "Tees", "Hoodies & Fleece", "Workwear & Polos", "Accessories"].map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    className={`filter-pill${activeCategory === cat ? " active" : ""}`}
+                    onClick={() => setActiveCategory(cat)}
                   >
-                    <div className="product-visual">
-                      <span className="product-tag">{p.badge}</span>
-                      <div>
-                        <GarmentVisual product={p} fillHex={activeHex} />
-                      </div>
-                    </div>
-                    <div className="product-body">
-                      <div className="product-top">
-                        <h3 className="product-title">{p.name}</h3>
-                        <span className="product-price">
-                          {currency}
-                          {p.readyPrice}
-                        </span>
-                      </div>
-                      <p className="product-meta">
-                        {p.sku} · {p.gsm} · {p.fit}
-                      </p>
-                      <p style={{ fontSize: "0.95rem", color: "var(--ink-muted)", margin: 0 }}>{p.description}</p>
-                      <div className="swatch-row">
-                        {p.colors.map((hex) => (
-                          <button
-                            key={hex}
-                            type="button"
-                            className={`swatch${hex === activeHex ? " active" : ""}`}
-                            style={{ background: hex }}
-                            onClick={() => setSelectedColors((prev) => ({ ...prev, [p.id]: hex }))}
-                            aria-label={`Select colour ${hex}`}
-                          />
-                        ))}
-                      </div>
-                      <div className="product-actions">
-                        <button
-                          type="button"
-                          className="btn btn-outline btn-sm"
-                          onClick={() => {
-                            setReadyOrderConfirmation(null);
-                            setReadyOrderProduct(p);
-                          }}
-                        >
-                          Order Ready-Made
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-accent btn-sm"
-                          onClick={() => jumpToCustomise(undefined, p.id, activeHex)}
-                        >
-                          Customise Your Clothing
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
+                    {cat === "All" ? "All Silhouettes" : cat}
+                  </button>
+                ))}
+              </div>
+
+              <div className="ecom-toolbar__controls">
+                <input
+                  type="search"
+                  className="ecom-search-input"
+                  placeholder="Search SKU, garment, GSM..."
+                  aria-label="Search garments"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+                <select
+                  className="ecom-sort-select"
+                  aria-label="Sort garments"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                >
+                  <option value="featured">Sort: Featured</option>
+                  <option value="price-asc">Bulk Price: Low to High</option>
+                  <option value="price-desc">Bulk Price: High to Low</option>
+                  <option value="moq-asc">MOQ: Lowest First</option>
+                </select>
+              </div>
             </div>
+
+            {filteredProducts.length === 0 ? (
+              <div className="card" style={{ textAlign: "center", padding: "2.5rem" }}>
+                <p style={{ color: "var(--ink-muted)", marginTop: 0 }}>
+                  No garments matched your filter. Try clearing the search box or switching categories.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => {
+                    setActiveCategory("All");
+                    setSearchQuery("");
+                  }}
+                >
+                  Reset Filters
+                </button>
+              </div>
+            ) : (
+              <div className="grid-3">
+                {filteredProducts.map((p, idx) => {
+                  const activeHex = selectedColors[p.id] || p.colors[0] || "#EFECE4";
+                  return (
+                    <article
+                      key={p.id}
+                      id={p.id}
+                      className="product-card fade-in-item"
+                      style={{ animationDelay: `${idx * 40}ms` }}
+                    >
+                      <div className="product-visual">
+                        {p.badge ? <span className="product-tag">{p.badge}</span> : null}
+                        <div>
+                          <GarmentVisual product={p} fillHex={activeHex} />
+                        </div>
+                        <button
+                          type="button"
+                          className="product-quickview-btn"
+                          onClick={() => openQuickView(p)}
+                        >
+                          Quick View
+                        </button>
+                      </div>
+
+                      <div className="product-body">
+                        <div className="product-kicker">
+                          <span>
+                            {p.category} · {p.gsm}
+                          </span>
+                          <span>
+                            {p.sku} · MOQ {p.minCustomQty}+
+                          </span>
+                        </div>
+
+                        <div className="product-top">
+                          <h3 className="product-title">{p.name}</h3>
+                          <div className="product-price-stack">
+                            <span className="product-price">
+                              From {currency}
+                              {p.customBasePrice}/pc
+                            </span>
+                            <span className="product-price-sub">
+                              Sample {currency}
+                              {p.readyPrice}
+                            </span>
+                          </div>
+                        </div>
+
+                        <p className="product-meta">
+                          {p.fabric} · {p.fit}
+                        </p>
+                        <p style={{ fontSize: "0.92rem", color: "var(--ink-muted)", margin: 0 }}>{p.description}</p>
+
+                        <div className="swatch-row">
+                          {p.colors.map((hex) => (
+                            <button
+                              key={hex}
+                              type="button"
+                              className={`swatch${hex === activeHex ? " active" : ""}`}
+                              style={{ background: hex }}
+                              onClick={() => setSelectedColors((prev) => ({ ...prev, [p.id]: hex }))}
+                              aria-label={`Select colour ${getColorLabel(hex)}`}
+                            />
+                          ))}
+                          <span style={{ fontSize: "0.82rem", color: "var(--ink-subtle)", marginLeft: "0.2rem" }}>
+                            {getColorLabel(activeHex)}
+                          </span>
+                        </div>
+
+                        <div className="product-actions">
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            onClick={() => openQuickView(p)}
+                          >
+                            Add to Quote
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => jumpToCustomise(undefined, p.id, activeHex)}
+                          >
+                            Customise
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </section>
 
         {/* ==============================================================
-            TAB 3: CUSTOMISE
+            TAB 3: CUSTOMISE — BULK CUSTOM STUDIO
             ============================================================== */}
         <section id="customise" className="section" data-spy-section="customise">
           <div className="container">
             <div className="section-header">
               <div>
                 <span className="eyebrow">{site.customiseEyebrow}</span>
-                <h2 className="display-lg" style={{ marginTop: "0.4rem" }}>
+                <h2 className="display-lg" style={{ marginTop: "0.35rem" }}>
                   {site.customiseTitle}
                 </h2>
                 <p className="lead" style={{ marginTop: "0.6rem" }}>
@@ -632,8 +984,8 @@ export function HomeClient({ initialData }: HomeClientProps) {
                   >
                     <div>
                       <strong>{studioProduct.name}</strong>
-                      <div style={{ fontSize: "0.9rem", color: "var(--ink-muted)" }}>
-                        {studioProduct.gsm} · {studioColorName}
+                      <div style={{ fontSize: "0.88rem", color: "var(--ink-muted)" }}>
+                        {studioProduct.sku} · {studioProduct.gsm} · {studioColorName}
                       </div>
                     </div>
                     <span className="product-tag" style={{ position: "static" }}>
@@ -656,8 +1008,28 @@ export function HomeClient({ initialData }: HomeClientProps) {
                     </div>
                   </div>
 
+                  <div className="placement-pills" role="group" aria-label="Quick placement selector">
+                    {(
+                      [
+                        { id: "left-chest", label: "Left Chest" },
+                        { id: "center-chest", label: "Center Chest" },
+                        { id: "full-back", label: "Full Back" },
+                        { id: "sleeve", label: "Sleeve" },
+                      ] as const
+                    ).map((pl) => (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        className={`placement-pill${placement === pl.id ? " active" : ""}`}
+                        onClick={() => setPlacement(pl.id)}
+                      >
+                        {pl.label}
+                      </button>
+                    ))}
+                  </div>
+
                   <div style={{ marginTop: "1rem" }}>
-                    <div style={{ fontSize: "0.9rem", fontWeight: 600, marginBottom: "0.45rem" }}>Garment Colour</div>
+                    <div style={{ fontSize: "0.88rem", fontWeight: 600, marginBottom: "0.45rem" }}>Garment Colour</div>
                     <div className="swatch-row">
                       {studioProduct.colors.map((hex) => (
                         <button
@@ -666,7 +1038,7 @@ export function HomeClient({ initialData }: HomeClientProps) {
                           className={`swatch${hex === studioColor ? " active" : ""}`}
                           style={{ background: hex }}
                           onClick={() => setStudioColor(hex)}
-                          aria-label={`Select colour ${hex}`}
+                          aria-label={`Select colour ${getColorLabel(hex)}`}
                         />
                       ))}
                     </div>
@@ -682,11 +1054,11 @@ export function HomeClient({ initialData }: HomeClientProps) {
                       <strong>{placement.replace("-", " ")}</strong>
                     </div>
                     <div className="summary-row">
-                      <span>Total Units</span>
+                      <span>Total Bulk Quantity</span>
                       <strong>{totalUnits} pcs</strong>
                     </div>
                     <div className="summary-row total">
-                      <span>Estimated Total</span>
+                      <span>Estimated Quote</span>
                       <strong>
                         {currency}
                         {estimatedTotal}
@@ -694,8 +1066,9 @@ export function HomeClient({ initialData }: HomeClientProps) {
                       </strong>
                     </div>
                   </div>
-                  <p style={{ fontSize: "0.86rem", color: "var(--ink-subtle)", margin: "0.6rem 0 0" }}>
-                    Volume discounts apply automatically at 25+, 50+, and 100+ units. Final proof sent before printing.
+                  <p style={{ fontSize: "0.84rem", color: "var(--ink-subtle)", margin: "0.6rem 0 0" }}>
+                    Bulk quote discount applies automatically at 25+ (5%), 50+ (10%), and 100+ (15%) units. Zero payment
+                    taken online — quote &amp; proof emailed first.
                   </p>
                 </aside>
 
@@ -760,7 +1133,7 @@ export function HomeClient({ initialData }: HomeClientProps) {
                     <div className="fade-in-item">
                       <div className="notice-banner" style={{ marginBottom: "1rem" }}>
                         <strong>LAM Studio Design Service:</strong> Tell us what you envision. Our designers send 2
-                        concept mockups within 48 hours before any printing starts.
+                        concept mockups within 48 hours before any bulk printing starts.
                       </div>
                       <div className="form-grid">
                         <div className="form-group">
@@ -854,10 +1227,10 @@ export function HomeClient({ initialData }: HomeClientProps) {
                   <hr style={{ border: "none", borderTop: "1px solid var(--border)", margin: "1.35rem 0" }} />
 
                   <h3 className="display-md" style={{ marginBottom: "0.65rem" }}>
-                    3. Size Breakdown &amp; Contact
+                    3. Bulk Size Breakdown &amp; Quote Contact
                   </h3>
                   <p style={{ fontSize: "0.92rem", color: "var(--ink-muted)", marginTop: 0 }}>
-                    Minimum custom run for <strong>{studioProduct.minCustomQty}</strong> units (you can mix sizes).
+                    Minimum bulk run: <strong>{studioProduct.minCustomQty} units</strong> (mix sizes freely).
                   </p>
 
                   <div className="size-matrix" style={{ marginBottom: "1.15rem" }}>
@@ -911,8 +1284,11 @@ export function HomeClient({ initialData }: HomeClientProps) {
                       marginTop: "0.5rem",
                     }}
                   >
-                    <button type="submit" className="btn btn-accent" disabled={submittingCustom}>
-                      {submittingCustom ? "Submitting..." : "Submit Custom Order & Proof Request"}
+                    <button type="button" className="btn btn-outline" onClick={handleAddStudioRunToBag}>
+                      Add Run to Quote Bag
+                    </button>
+                    <button type="submit" className="btn btn-primary" disabled={submittingCustom}>
+                      {submittingCustom ? "Submitting..." : "Submit Custom Quote & Proof Request"}
                     </button>
                   </div>
                 </form>
@@ -920,34 +1296,73 @@ export function HomeClient({ initialData }: HomeClientProps) {
             ) : null}
           </div>
         </section>
+
+        {/* E-Commerce Bulk Process & Assurance Strip */}
+        <section className="ecom-trust-strip" aria-label="LAM Bulk Quote Guarantees">
+          <div className="container grid-4">
+            <div className="ecom-trust-item">
+              <strong>Quote Only — Zero Checkout</strong>
+              <span>No online card payment. Review your formal bulk estimate before production.</span>
+            </div>
+            <div className="ecom-trust-item">
+              <strong>Flexible 10+ Unit Runs</strong>
+              <span>Mix sizes S–2XL cleanly across teams, events, and brand drops.</span>
+            </div>
+            <div className="ecom-trust-item">
+              <strong>48h Digital Proofing</strong>
+              <span>Every custom garment receives placement mockups prior to printing.</span>
+            </div>
+            <div className="ecom-trust-item">
+              <strong>Direct Studio Line</strong>
+              <span>Call or message {site.phone} for fabric swatches &amp; urgent runs.</span>
+            </div>
+          </div>
+        </section>
       </main>
 
       <SiteFooter site={site} printMethods={printMethods} showAdminButton />
 
-      {/* Ready-Made Order Modal */}
+      {/* Floating Quote Bag Trigger */}
+      {quoteBag.length > 0 ? (
+        <button
+          type="button"
+          className="quote-bag-float"
+          onClick={() => {
+            setBagSubmittedRef(null);
+            setBagOpen(true);
+          }}
+        >
+          <span>Quote Bag</span>
+          <span className="quote-bag-count">
+            {quoteBag.length} · {bagTotalUnits} pcs
+          </span>
+        </button>
+      ) : null}
+
+      {/* Product Quick View & Bulk Tier Quote Modal */}
       <Modal
-        open={Boolean(readyOrderProduct)}
-        title={readyOrderProduct ? `Ready-Made Order — ${readyOrderProduct.name}` : ""}
+        open={Boolean(quickViewProduct)}
+        title={quickViewProduct ? `${quickViewProduct.name} — Bulk Specification` : ""}
         onClose={() => {
-          setReadyOrderProduct(null);
-          setReadyOrderConfirmation(null);
+          setQuickViewProduct(null);
+          setQvConfirmation(null);
         }}
       >
-        {readyOrderProduct ? (
-          readyOrderConfirmation ? (
+        {quickViewProduct ? (
+          qvConfirmation ? (
             <>
-              <div className="notice-banner">
-                <strong>Request saved for {readyOrderProduct.name}</strong>
+              <div className="notice-banner" style={{ marginBottom: "1rem" }}>
+                <strong>Bulk Quote Request Logged</strong>
                 <br />
-                {readyOrderConfirmation}
+                {qvConfirmation}
               </div>
-              <div style={{ textAlign: "right", marginTop: "1rem" }}>
+              <div style={{ textAlign: "right" }}>
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
                   onClick={() => {
-                    setReadyOrderProduct(null);
-                    setReadyOrderConfirmation(null);
+                    setQuickViewProduct(null);
+                    setQvConfirmation(null);
                   }}
                 >
                   Done
@@ -956,76 +1371,345 @@ export function HomeClient({ initialData }: HomeClientProps) {
             </>
           ) : (
             <>
-              <p style={{ color: "var(--ink-muted)", marginTop: 0 }}>
-                {readyOrderProduct.fabric} · {readyOrderProduct.gsm} · {readyOrderProduct.fit}
-              </p>
-              <div className="summary-box">
-                <div className="summary-row">
-                  <span>SKU</span>
-                  <strong>{readyOrderProduct.sku}</strong>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "minmax(120px, 155px) 1fr",
+                  gap: "1rem",
+                  alignItems: "center",
+                  backgroundColor: "var(--surface-alt)",
+                  border: "1px solid var(--border)",
+                  padding: "0.9rem",
+                  marginBottom: "0.9rem",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "center" }}>
+                  <GarmentVisual
+                    product={quickViewProduct}
+                    fillHex={selectedColors[quickViewProduct.id] || quickViewProduct.colors[0]}
+                  />
                 </div>
-                <div className="summary-row">
-                  <span>Colour</span>
-                  <strong>
-                    {colors.find((c) => c.hex === selectedColors[readyOrderProduct.id])?.name || "Selected"}
-                  </strong>
-                </div>
-                <div className="summary-row">
-                  <span>Ready-Made Price</span>
-                  <strong>
-                    {currency}
-                    {readyOrderProduct.readyPrice} / unit
-                  </strong>
+                <div>
+                  <div style={{ fontSize: "0.8rem", textTransform: "uppercase", color: "var(--ink-subtle)" }}>
+                    {quickViewProduct.sku} · {quickViewProduct.category}
+                  </div>
+                  <p style={{ margin: "0.25rem 0", fontSize: "0.92rem", color: "var(--ink-muted)" }}>
+                    {quickViewProduct.fabric} · {quickViewProduct.gsm} · {quickViewProduct.fit}
+                  </p>
+                  <div className="swatch-row">
+                    {quickViewProduct.colors.map((hex) => {
+                      const isSel = (selectedColors[quickViewProduct.id] || quickViewProduct.colors[0]) === hex;
+                      return (
+                        <button
+                          key={hex}
+                          type="button"
+                          className={`swatch${isSel ? " active" : ""}`}
+                          style={{ background: hex }}
+                          onClick={() => setSelectedColors((prev) => ({ ...prev, [quickViewProduct.id]: hex }))}
+                          aria-label={`Select colour ${getColorLabel(hex)}`}
+                        />
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
-              <form onSubmit={handleReadyOrderSubmit}>
+
+              <table className="ecom-tiers-table" aria-label="Indicative Bulk Quote Tiers">
+                <thead>
+                  <tr>
+                    <th>Batch Tier</th>
+                    <th>Discount</th>
+                    <th>Indicative Blank Rate</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Single Sample (1 pc)</td>
+                    <td>Sample rate</td>
+                    <td>
+                      {currency}
+                      {quickViewProduct.readyPrice}/pc
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>{quickViewProduct.minCustomQty}–24 pcs (MOQ)</td>
+                    <td>Base Bulk</td>
+                    <td>
+                      {currency}
+                      {quickViewProduct.customBasePrice}/pc
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>25–49 pcs</td>
+                    <td>5% off</td>
+                    <td>
+                      {currency}
+                      {Math.round(quickViewProduct.customBasePrice * 0.95)}/pc
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>50–99 pcs / 100+ pcs</td>
+                    <td>10% / 15% off</td>
+                    <td>
+                      {currency}
+                      {Math.round(quickViewProduct.customBasePrice * 0.9)} – {currency}
+                      {Math.round(quickViewProduct.customBasePrice * 0.85)}/pc
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <div className="form-grid">
+                <div className="form-group">
+                  <label htmlFor="qv-qty">Estimated Quantity (pcs)</label>
+                  <input
+                    id="qv-qty"
+                    type="number"
+                    min={1}
+                    className="form-control"
+                    value={qvQty}
+                    onChange={(e) => setQvQty(Math.max(1, Number(e.target.value) || 1))}
+                  />
+                </div>
+                <div className="form-group">
+                  <label htmlFor="qv-method">Print Finish</label>
+                  <select
+                    id="qv-method"
+                    className="form-control"
+                    value={qvMethod}
+                    onChange={(e) => setQvMethod(e.target.value)}
+                  >
+                    <option value="Blank / Unprinted">Blank / Unprinted</option>
+                    {printMethods.map((m) => (
+                      <option key={m.id} value={m.name}>
+                        {m.name} (+{currency}
+                        {m.surcharge}/pc)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="form-group">
+                <label htmlFor="qv-sizes">Size Mix Note</label>
+                <input
+                  id="qv-sizes"
+                  type="text"
+                  className="form-control"
+                  value={qvSizeMix}
+                  onChange={(e) => setQvSizeMix(e.target.value)}
+                  placeholder="e.g., 5 S, 10 M, 10 L"
+                />
+              </div>
+
+              <div
+                style={{
+                  display: "flex",
+                  gap: "0.55rem",
+                  flexWrap: "wrap",
+                  justifyContent: "space-between",
+                  marginBottom: "1rem",
+                  paddingBottom: "1rem",
+                  borderBottom: "1px solid var(--border)",
+                }}
+              >
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => {
+                    const pid = quickViewProduct.id;
+                    const c = selectedColors[pid] || quickViewProduct.colors[0];
+                    setQuickViewProduct(null);
+                    jumpToCustomise(undefined, pid, c);
+                  }}
+                >
+                  Open in Custom Studio
+                </button>
+                <button type="button" className="btn btn-primary btn-sm" onClick={handleQuickAddToBag}>
+                  Add to Quote Bag
+                </button>
+              </div>
+
+              <form onSubmit={handleQuickQuoteSubmit}>
+                <p style={{ fontSize: "0.86rem", color: "var(--ink-muted)", margin: "0 0 0.65rem" }}>
+                  Or submit a quick single-item bulk quote directly:
+                </p>
                 <div className="form-grid">
                   <div className="form-group">
-                    <label htmlFor="ro-size">Size</label>
-                    <select id="ro-size" name="size" className="form-control" defaultValue="M">
-                      <option>S</option>
-                      <option>M</option>
-                      <option>L</option>
-                      <option>XL</option>
-                      <option>2XL</option>
-                    </select>
+                    <label htmlFor="qv-name">Your Name</label>
+                    <input id="qv-name" name="custName" type="text" className="form-control" placeholder="Rohan Verma" required />
                   </div>
                   <div className="form-group">
-                    <label htmlFor="ro-qty">Quantity</label>
-                    <input id="ro-qty" name="qty" type="number" min={1} defaultValue={1} className="form-control" required />
+                    <label htmlFor="qv-contact">Phone or Email</label>
+                    <input
+                      id="qv-contact"
+                      name="contact"
+                      type="text"
+                      className="form-control"
+                      placeholder="7019344158 / rohan@studioindia.in"
+                      required
+                    />
                   </div>
                 </div>
                 <div className="form-group">
-                  <label htmlFor="ro-email">Email for Order Confirmation</label>
-                  <input
-                    id="ro-email"
-                    name="email"
-                    type="email"
-                    placeholder="priya.sharma@gmail.com"
-                    className="form-control"
-                    required
-                  />
+                  <label htmlFor="qv-notes">Extra Notes (optional)</label>
+                  <input id="qv-notes" name="notes" type="text" className="form-control" placeholder="Delivery city, deadline..." />
                 </div>
-                <div style={{ display: "flex", gap: "0.65rem", flexWrap: "wrap", justifyContent: "flex-end" }}>
-                  <button
-                    type="button"
-                    className="btn btn-outline btn-sm"
-                    onClick={() => {
-                      const pid = readyOrderProduct.id;
-                      setReadyOrderProduct(null);
-                      jumpToCustomise(undefined, pid, selectedColors[pid]);
-                    }}
-                  >
-                    Switch to Custom Print
-                  </button>
-                  <button type="submit" className="btn btn-primary btn-sm" disabled={readyOrderSubmitting}>
-                    {readyOrderSubmitting ? "Saving..." : "Confirm Ready-Made Request"}
+                <div style={{ textAlign: "right" }}>
+                  <button type="submit" className="btn btn-outline btn-sm" disabled={qvSubmitting}>
+                    {qvSubmitting ? "Sending..." : "Submit Direct Quote"}
                   </button>
                 </div>
               </form>
             </>
           )
         ) : null}
+      </Modal>
+
+      {/* Bulk Quote Bag Modal (Replaces e-commerce checkout cleanly) */}
+      <Modal
+        open={bagOpen}
+        title="Bulk Quote Bag"
+        onClose={() => {
+          setBagOpen(false);
+          setBagError("");
+        }}
+      >
+        {bagSubmittedRef ? (
+          <>
+            <div className="notice-banner" style={{ marginBottom: "1rem" }}>
+              <strong>Bulk Quote Submitted — Reference {bagSubmittedRef}</strong>
+              <br />
+              No payment was taken. Our studio team will send your formal bulk quote &amp; production timeline shortly.
+            </div>
+            <div style={{ textAlign: "right" }}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setBagOpen(false)}>
+                Done
+              </button>
+            </div>
+          </>
+        ) : quoteBag.length === 0 ? (
+          <>
+            <p style={{ color: "var(--ink-muted)", marginTop: 0 }}>
+              Your Quote Bag is empty. Browse Collections and click <strong>Add to Quote</strong> on any garment to
+              build a multi-item bulk inquiry.
+            </p>
+            <div style={{ textAlign: "right" }}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setBagOpen(false)}>
+                Browse Catalog
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p style={{ fontSize: "0.9rem", color: "var(--ink-muted)", marginTop: 0 }}>
+              Quote-only request — no online checkout or payment. Review your queued garments below:
+            </p>
+
+            {quoteBag.map((item) => (
+              <div key={item.key} className="quote-bag-item">
+                <div>
+                  <strong>{item.name}</strong>{" "}
+                  <span style={{ fontSize: "0.82rem", color: "var(--ink-subtle)" }}>({item.sku})</span>
+                  <div style={{ fontSize: "0.86rem", color: "var(--ink-muted)", marginTop: "0.2rem" }}>
+                    {item.colorName} · {item.method}
+                    {item.placement ? ` · ${item.placement}` : ""}
+                  </div>
+                  <div style={{ fontSize: "0.84rem", color: "var(--ink-subtle)" }}>
+                    Sizes: {item.sizesSummary} · Est. {currency}
+                    {item.unitEstimate}/pc
+                  </div>
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.4rem" }}>
+                  <input
+                    type="number"
+                    min={1}
+                    aria-label={`Quantity for ${item.name}`}
+                    value={item.quantity}
+                    onChange={(e) => {
+                      const nextQty = Math.max(1, Number(e.target.value) || 1);
+                      setQuoteBag((prev) =>
+                        prev.map((x) => (x.key === item.key ? { ...x, quantity: nextQty } : x))
+                      );
+                    }}
+                    style={{
+                      width: "74px",
+                      padding: "0.28rem 0.4rem",
+                      border: "1px solid var(--border-strong)",
+                      textAlign: "center",
+                      borderRadius: "2px",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: "0.2rem 0.45rem", fontSize: "0.75rem" }}
+                    onClick={() => setQuoteBag((prev) => prev.filter((x) => x.key !== item.key))}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ))}
+
+            <div className="summary-box">
+              <div className="summary-row">
+                <span>Total Garments</span>
+                <strong>{bagTotalUnits} pcs</strong>
+              </div>
+              <div className="summary-row total">
+                <span>Indicative Bulk Estimate</span>
+                <strong>
+                  {currency}
+                  {bagEstimatedValue}
+                </strong>
+              </div>
+            </div>
+
+            {bagError ? (
+              <div className="notice-banner" style={{ marginBottom: "0.9rem" }}>
+                {bagError}
+              </div>
+            ) : null}
+
+            <form onSubmit={handleSubmitQuoteBag}>
+              <div className="form-grid">
+                <div className="form-group">
+                  <label htmlFor="bag-name">Your Name / Business</label>
+                  <input id="bag-name" name="bagName" type="text" className="form-control" placeholder="Rohan Verma" required />
+                </div>
+                <div className="form-group">
+                  <label htmlFor="bag-contact">Phone or Email</label>
+                  <input
+                    id="bag-contact"
+                    name="bagContact"
+                    type="text"
+                    className="form-control"
+                    placeholder="7019344158 / rohan@studioindia.in"
+                    required
+                  />
+                </div>
+              </div>
+              <div className="form-group">
+                <label htmlFor="bag-notes">Delivery Location &amp; Target Timeline</label>
+                <textarea
+                  id="bag-notes"
+                  name="bagNotes"
+                  className="form-control"
+                  placeholder="Share city, delivery date, or branding instructions..."
+                />
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: "0.65rem", flexWrap: "wrap" }}>
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => setQuoteBag([])}>
+                  Clear Bag
+                </button>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={bagSubmitting}>
+                  {bagSubmitting ? "Submitting..." : "Send Bulk Quote Request"}
+                </button>
+              </div>
+            </form>
+          </>
+        )}
       </Modal>
 
       {/* Custom Order / Min Qty Modal */}

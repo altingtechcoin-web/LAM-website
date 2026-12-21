@@ -345,13 +345,13 @@ export function AdminClient({
                     changes to the website.
                   </p>
                   {!databaseConfigured ? (
-                    <div className="notice-banner" style={{ marginBottom: "1rem", borderColor: "#c96c5b" }}>
+                    <div className="notice-banner" style={{ marginBottom: "1rem", borderColor: "#0a0a0a" }}>
                       <strong>Database not connected yet:</strong> Add <code>DATABASE_URL</code> (Neon PostgreSQL) in{" "}
                       <code>.env.local</code> or AWS Amplify environment variables to enable Admin sign-in and saving.
                     </div>
                   ) : null}
                   {loginError ? (
-                    <div className="notice-banner" style={{ marginBottom: "1rem", borderColor: "#c96c5b" }}>
+                    <div className="notice-banner" style={{ marginBottom: "1rem", borderColor: "#0a0a0a" }}>
                       {loginError}
                     </div>
                   ) : null}
@@ -1542,7 +1542,7 @@ export function AdminClient({
                         allowed to edit, and share those login details with them.
                       </p>
                       {teamMsg ? (
-                        <div className="notice-banner" style={{ marginBottom: "1rem", borderColor: "#c96c5b" }}>
+                        <div className="notice-banner" style={{ marginBottom: "1rem", borderColor: "#0a0a0a" }}>
                           {teamMsg}
                         </div>
                       ) : null}
@@ -1686,7 +1686,7 @@ export function AdminClient({
                       owner email or password.
                     </p>
                     {secMsg ? (
-                      <div className="notice-banner" style={{ marginBottom: "1rem", borderColor: "#c96c5b" }}>
+                      <div className="notice-banner" style={{ marginBottom: "1rem", borderColor: "#0a0a0a" }}>
                         {secMsg}
                       </div>
                     ) : null}
