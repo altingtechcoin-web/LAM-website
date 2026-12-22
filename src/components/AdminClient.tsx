@@ -51,6 +51,7 @@ export function AdminClient({
 
   const [team, setTeam] = useState<TeamMemberPublic[]>([]);
   const [inquiries, setInquiries] = useState<InquiryRecord[]>([]);
+  const [inquiryFilter, setInquiryFilter] = useState<"all" | "quote" | "custom-order" | "lets-talk">("all");
 
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
@@ -158,11 +159,13 @@ export function AdminClient({
         user.role === "owner" ||
         user.permissions.some((p) => ["home", "site", "products", "customise"].includes(p))
       ) {
+        const cleanCurrency = currency.trim() || "\u20B9";
+        setCurrency(cleanCurrency);
         requests.push(
           fetch("/api/admin/site", {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ currency, site }),
+            body: JSON.stringify({ currency: cleanCurrency, site }),
           })
         );
       }
@@ -257,38 +260,85 @@ export function AdminClient({
   }
 
   async function handleToggleMember(member: TeamMemberPublic) {
-    const res = await fetch("/api/admin/team", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: member.id, active: !member.active }),
-    });
-    if (res.ok) {
+    try {
+      const res = await fetch("/api/admin/team", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: member.id, active: !member.active }),
+      });
+      if (!res.ok) {
+        const json = (await res.json()) as { error?: string };
+        showToast(json.error || "Could not update member access.");
+        return;
+      }
       setTeam((prev) => prev.map((m) => (m.id === member.id ? { ...m, active: !m.active } : m)));
       showToast(!member.active ? "Member access enabled." : "Member access paused.");
+    } catch {
+      showToast("Network error while updating member.");
     }
   }
 
   async function handleDeleteMember(member: TeamMemberPublic) {
-    const res = await fetch(`/api/admin/team?id=${encodeURIComponent(member.id)}`, { method: "DELETE" });
-    if (res.ok) {
+    try {
+      const res = await fetch(`/api/admin/team?id=${encodeURIComponent(member.id)}`, { method: "DELETE" });
+      if (!res.ok) {
+        const json = (await res.json()) as { error?: string };
+        showToast(json.error || "Could not remove member.");
+        return;
+      }
       setTeam((prev) => prev.filter((m) => m.id !== member.id));
       showToast(`Removed access for ${member.email}.`);
+    } catch {
+      showToast("Network error while removing member.");
     }
   }
 
   async function handleResetMemberPassword(e: React.FormEvent) {
     e.preventDefault();
     if (!resetTarget || resetNewPw.length < 6) return;
-    const res = await fetch("/api/admin/team", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: resetTarget.id, password: resetNewPw }),
-    });
-    if (res.ok) {
+    try {
+      const res = await fetch("/api/admin/team", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: resetTarget.id, password: resetNewPw }),
+      });
+      if (!res.ok) {
+        const json = (await res.json()) as { error?: string };
+        showToast(json.error || "Could not update password.");
+        return;
+      }
       showToast(`Password updated for ${resetTarget.email}.`);
       setResetTarget(null);
       setResetNewPw("");
+    } catch {
+      showToast("Network error while resetting password.");
     }
+  }
+
+  async function handleDeleteInquiry(id: string) {
+    try {
+      const res = await fetch(`/api/admin/inquiries?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (!res.ok) {
+        const json = (await res.json()) as { error?: string };
+        showToast(json.error || "Could not delete inquiry.");
+        return;
+      }
+      setInquiries((prev) => prev.filter((inq) => inq.id !== id));
+      showToast(`Removed inquiry ${id}.`);
+    } catch {
+      showToast("Network error while removing inquiry.");
+    }
+  }
+
+  function moveProduct(idx: number, direction: -1 | 1) {
+    const targetIdx = idx + direction;
+    if (targetIdx < 0 || targetIdx >= products.length) return;
+    setProducts((prev) => {
+      const copy = [...prev];
+      const [moved] = copy.splice(idx, 1);
+      copy.splice(targetIdx, 0, moved);
+      return copy;
+    });
   }
 
   async function handleOwnerSecuritySubmit(e: React.FormEvent) {
@@ -400,15 +450,34 @@ export function AdminClient({
                     </Link>
                     <button
                       type="button"
-                      className="btn btn-accent btn-sm"
+                      className="btn btn-primary btn-sm"
                       onClick={handleSaveAll}
                       disabled={saving}
                     >
                       {saving ? "Saving..." : "Save Changes to Website"}
                     </button>
-                    <button type="button" className="btn btn-primary btn-sm" onClick={handleLogout}>
+                    <button type="button" className="btn btn-outline btn-sm" onClick={handleLogout}>
                       Lock &amp; Sign Out
                     </button>
+                  </div>
+                </div>
+
+                <div className="admin-stats-grid" aria-label="Storefront Overview">
+                  <div className="admin-stat-card">
+                    <span>Catalog Silhouettes</span>
+                    <strong>{products.length}</strong>
+                  </div>
+                  <div className="admin-stat-card">
+                    <span>Print &amp; Cutting</span>
+                    <strong>{printMethods.length}</strong>
+                  </div>
+                  <div className="admin-stat-card">
+                    <span>Bulk Quotes &amp; Orders</span>
+                    <strong>{inquiries.length}</strong>
+                  </div>
+                  <div className="admin-stat-card">
+                    <span>Storefront Currency</span>
+                    <strong>{currency || "\u20B9"}</strong>
                   </div>
                 </div>
 
@@ -911,6 +980,7 @@ export function AdminClient({
                               className="hidden"
                               onChange={(e) => {
                                 const f = e.target.files?.[0];
+                                e.target.value = "";
                                 if (f) handleProductPhotoUpload(idx, f);
                               }}
                             />
@@ -927,6 +997,26 @@ export function AdminClient({
                               Remove Photo
                             </button>
                           ) : null}
+                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.4rem", width: "100%" }}>
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              style={{ padding: "0.35rem 0.4rem", fontSize: "0.75rem" }}
+                              disabled={idx === 0}
+                              onClick={() => moveProduct(idx, -1)}
+                            >
+                              Move Up
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              style={{ padding: "0.35rem 0.4rem", fontSize: "0.75rem" }}
+                              disabled={idx === products.length - 1}
+                              onClick={() => moveProduct(idx, 1)}
+                            >
+                              Move Down
+                            </button>
+                          </div>
                           <button
                             type="button"
                             className="btn btn-outline btn-sm"
@@ -1416,7 +1506,10 @@ export function AdminClient({
                           type="text"
                           className="form-control"
                           value={currency}
-                          onChange={(e) => setCurrency(e.target.value || "\u20B9")}
+                          onChange={(e) => setCurrency(e.target.value)}
+                          onBlur={() => {
+                            if (!currency.trim()) setCurrency("\u20B9");
+                          }}
                         />
                       </div>
                       <div className="form-group">
@@ -1493,13 +1586,35 @@ export function AdminClient({
                         Refresh Quotes
                       </button>
                     </div>
-                    {inquiries.length === 0 ? (
+                    <div className="filter-bar" style={{ marginBottom: "1rem" }} role="tablist" aria-label="Filter inquiries">
+                      {(
+                        [
+                          { id: "all", label: `All (${inquiries.length})` },
+                          { id: "quote", label: `Bulk Quotes (${inquiries.filter((i) => i.type === "quote").length})` },
+                          { id: "custom-order", label: `Custom Studio (${inquiries.filter((i) => i.type === "custom-order").length})` },
+                          { id: "lets-talk", label: `Let's Talk (${inquiries.filter((i) => i.type === "lets-talk").length})` },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          className={`filter-pill${inquiryFilter === tab.id ? " active" : ""}`}
+                          onClick={() => setInquiryFilter(tab.id)}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                    {inquiries.filter((i) => inquiryFilter === "all" || i.type === inquiryFilter).length === 0 ? (
                       <div className="notice-banner">
-                        No quotes, custom orders, or Let&apos;s Talk messages yet. Submissions from customers are saved
-                        directly to Neon PostgreSQL and appear here.
+                        {inquiries.length === 0
+                          ? "No quotes, custom orders, or Let's Talk messages yet. Submissions from customers are saved directly to Neon PostgreSQL and appear here."
+                          : "No inquiries match this filter."}
                       </div>
                     ) : (
-                      inquiries.map((inq) => {
+                      inquiries
+                        .filter((i) => inquiryFilter === "all" || i.type === inquiryFilter)
+                        .map((inq) => {
                         const det = inq.details || {};
                         const bagItems = Array.isArray(det.items)
                           ? (det.items as Array<Record<string, unknown>>)
@@ -1601,8 +1716,27 @@ export function AdminClient({
                                 </a>
                               </div>
                             ) : null}
-                            <div style={{ fontSize: "0.82rem", color: "var(--ink-subtle)", marginTop: "0.5rem" }}>
-                              Ref: {inq.id} · {new Date(inq.createdAt).toLocaleString()}
+                            <div
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                flexWrap: "wrap",
+                                gap: "0.5rem",
+                                marginTop: "0.5rem",
+                              }}
+                            >
+                              <span style={{ fontSize: "0.82rem", color: "var(--ink-subtle)" }}>
+                                Ref: {inq.id} · {new Date(inq.createdAt).toLocaleString()}
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-sm"
+                                style={{ padding: "0.26rem 0.65rem", fontSize: "0.75rem" }}
+                                onClick={() => handleDeleteInquiry(inq.id)}
+                              >
+                                Delete
+                              </button>
                             </div>
                           </div>
                         );

@@ -585,3 +585,10 @@ export async function listInquiries(): Promise<InquiryRecord[]> {
     createdAt: new Date(String(row.created_at)).toISOString(),
   }));
 }
+
+export async function deleteInquiry(id: string): Promise<void> {
+  if (!isDatabaseConfigured()) return;
+  await ensureSchemaAndSeed();
+  const sql = getSql();
+  await sql`DELETE FROM inquiries WHERE id = ${id}`;
+}

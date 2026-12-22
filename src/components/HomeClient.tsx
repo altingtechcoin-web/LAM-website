@@ -409,6 +409,7 @@ export function HomeClient({ initialData }: HomeClientProps) {
 
   async function handleArtworkUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
     setArtworkFileName(file.name);
     setArtworkCloudUrl("");

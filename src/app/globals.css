@@ -985,12 +985,18 @@ section[id] {
 
 .mockup-garment-wrap {
   position: relative;
-  width: min(270px, 100%);
+  width: min(260px, 100%);
   height: auto;
-  aspect-ratio: 270 / 290;
+  aspect-ratio: 1 / 1;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.mockup-garment-wrap svg {
+  width: 100%;
+  max-width: 100%;
+  height: auto;
 }
 
 .mockup-artwork-overlay {
@@ -1619,7 +1625,6 @@ textarea.form-control {
   }
 
   .hero-showcase__canvas svg,
-  .mockup-garment-wrap svg,
   .product-visual svg {
     max-width: 160px;
     height: auto;
@@ -1627,6 +1632,12 @@ textarea.form-control {
 
   .mockup-garment-wrap {
     width: min(215px, 100%);
+  }
+
+  .mockup-garment-wrap svg {
+    width: 100%;
+    max-width: 100%;
+    height: auto;
   }
 
   .hero-showcase__caption,
@@ -1925,6 +1936,42 @@ main {
   flex-wrap: wrap;
   gap: 0.5rem;
   margin-bottom: 1.5rem;
+}
+
+.admin-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin-bottom: 1.35rem;
+}
+
+.admin-stat-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 0.95rem 1.05rem;
+}
+
+.admin-stat-card strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 1.55rem;
+  line-height: 1.15;
+  margin-top: 0.2rem;
+}
+
+.admin-stat-card span {
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-subtle);
+}
+
+@media (max-width: 760px) {
+  .admin-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem;
+  }
 }
 
 .admin-product-card {
