@@ -67,7 +67,7 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
   footerBlurb:
     "Ready-made apparel, sourced custom printing, and bespoke garment design for individuals and teams.",
   copyrightText: "© 2026 LAM Apparel. All rights reserved.",
-  email: "arjun@lamapparel.in",
+  email: "LAM@gmail.com",
   phone: "7019344158",
   hours: "Mon–Fri · 9:00–18:00",
 };
